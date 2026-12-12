@@ -1,5 +1,6 @@
 """Проверки примеров серии «Регистры правил». Python 3.10+, стандартная библиотека."""
 
+import logging
 import sqlite3
 import unittest
 from bisect import bisect_left, bisect_right
@@ -62,6 +63,76 @@ class Rules(unittest.TestCase):
             self.assertEqual(areas[i] < areas[j], masks[i] > masks[j])
         allowed = {(1, 2), (2, 1)}
         self.assertEqual(areas[1] & allowed, areas[2] & allowed)
+
+    def test_tree(self):
+        parent = {"Все": None, "Север": "Все", "Юг": "Все",
+                  "П1": "Север", "П2": "Север", "П3": "Юг"}
+        # Независимое представление тех же ветвей как явных множеств.
+        branches = {
+            "Все": set(parent),
+            "Север": {"Север", "П1", "П2"},
+            "Юг": {"Юг", "П3"},
+            "П1": {"П1"}, "П2": {"П2"}, "П3": {"П3"},
+        }
+
+        def path_to_root(x):
+            while x is not None:
+                yield x
+                x = parent[x]
+
+        def nearest(x, assigned):
+            return next((h for h in path_to_root(x) if h in assigned), None)
+
+        discounts = {"Все": 2, "Север": 5, "П1": 0}
+        self.assertEqual([discounts[nearest(x, discounts)] for x in ("П1", "П2", "П3")], [0, 5, 2])
+        del discounts["П1"]
+        self.assertEqual(discounts[nearest("П1", discounts)], 5)
+
+        for assigned in subsets(parent):
+            nodes = sorted(assigned)
+            areas = [branches[h] for h in nodes]
+            for x in parent:
+                h = nearest(x, assigned)
+                winners = {nodes[i] for i in maximal(areas, x)}
+                self.assertEqual(winners, set() if h is None else {h})
+                path = list(path_to_root(x))[::-1]
+                marks = [k for k, node in enumerate(path) if node in assigned]
+                k = boundary(marks, len(path) - 1, "floor")
+                self.assertEqual(h, None if k is None else path[k])
+
+        # Если доступны только листья, две разные вершины дают одну область.
+        leaves = {"П1", "П2", "П3"}
+        pair = [branches["Юг"], branches["П3"]]
+        self.assertEqual(maximal(pair, "П3"), {1})
+        self.assertEqual(maximal([a & leaves for a in pair], "П3"), {0, 1})
+        # Общее подразделение у двух ветвей с разными наборами потомков.
+        self.assertEqual(maximal([branches["Север"], branches["Юг"] | {"П2"}], "П2"), {0, 1})
+
+    def test_logging_levels(self):
+        shop = logging.getLogger("shop")
+        north = shop.getChild("north")
+        p2 = north.getChild("p2")
+        for logger, level in [(shop, logging.WARNING), (north, logging.INFO), (p2, logging.NOTSET)]:
+            self.addCleanup(logger.setLevel, logger.level)
+            logger.setLevel(level)
+        self.assertEqual(p2.getEffectiveLevel(), logging.INFO)
+        north.setLevel(logging.NOTSET)
+        self.assertEqual(p2.getEffectiveLevel(), logging.WARNING)
+
+    def test_laminar(self):
+        domain = {0, 1, 2}
+        nonempty = [frozenset(a) for a in subsets(domain) if a]
+        for family in subsets(nonempty):
+            laminar = all(a.isdisjoint(b) or a <= b or b <= a for a in family for b in family)
+            unique = True
+            for enabled in subsets(family):
+                areas = list(enabled)
+                for x in domain:
+                    count = len(maximal(areas, x))
+                    covered = any(x in a for a in areas)
+                    if count != (1 if covered else 0):
+                        unique = False
+            self.assertEqual(unique, laminar, family)
 
     def test_two_floors(self):
         rows = [(60, 7), (40, 14)]
