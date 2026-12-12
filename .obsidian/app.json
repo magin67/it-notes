@@ -1,0 +1,8 @@
+{
+  "alwaysUpdateLinks": true,
+  "showUnsupportedFiles": true,
+  "readableLineLength": false,
+  "attachmentFolderPath": "./Рисунки",
+  "useMarkdownLinks": true,
+  "newLinkFormat": "relative"
+}
