@@ -4,6 +4,7 @@ sorting-spec: |-
   /:files
     < a-z by-metadata: order
   /folders Регистры правил
+  /folders Поддержка инвариантов
   /folders
     < a-z
 
