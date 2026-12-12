@@ -38,15 +38,18 @@ def calculate(target, draft):
         return draft["P"] * draft["Q"]
     divisor = draft["Q" if target == "P" else "P"]
     if divisor == 0:
-        return None
+        raise ArithmeticError("нулевой делитель")
     result, remainder = divmod(draft["S"], divisor)
-    return result if remainder == 0 else None
+    if remainder:
+        raise ArithmeticError(f'{draft["S"]} не делится на {divisor} нацело')
+    return result
 
 
 def restore(row, patch, *, manual=False, policy="history", pinned=()):
     """Одна операция. Пакет внешних значений не задаёт порядка ручного ввода."""
     before = row.values()
-    if not patch or not patch.keys() <= before.keys() or not set(pinned) <= before.keys():
+    pinned = set(pinned)
+    if not patch or not patch.keys() <= before.keys() or not pinned <= before.keys():
         raise ValueError("Нужны известные поля и непустая правка")
     if len(set(row.manual)) != len(row.manual) or not set(row.manual) <= before.keys():
         raise ValueError("Некорректная история")
@@ -60,7 +63,7 @@ def restore(row, patch, *, manual=False, policy="history", pinned=()):
     draft = before | patch
     if draft == before:
         return row
-    blocked = set(patch) | set(pinned)
+    blocked = set(patch) | pinned
     if policy == "lock":
         blocked.update(row.manual)
     if not consistent(draft):
@@ -69,13 +72,20 @@ def restore(row, patch, *, manual=False, policy="history", pinned=()):
             # 0 — у текущего значения нет ручной метки. Больше — важнее сохранить.
             rank = {key: i for i, key in enumerate(reversed(row.manual), 1)}
             targets.sort(key=lambda k: rank.get(k, 0))  # Сортировка устойчива.
+        reasons = []
         for key in targets:
-            value = calculate(key, draft)
-            if value is not None and consistent(draft | {key: value}):
+            try:
+                value = calculate(key, draft)
+            except ArithmeticError as error:
+                reasons.append(f"{key} — {error}")
+                continue
+            if consistent(draft | {key: value}):
                 draft[key] = value
                 break
+            reasons.append(f"{key} — равенство не восстановлено")
         else:
-            raise NoPlan("Нет разрешённого точного пересчёта одного поля")
+            reasons.append("Запрещена автоматическая запись в " + ", ".join(sorted(blocked)))
+            raise NoPlan(". ".join(reasons))
 
     # Отметки принадлежат конкретным значениям. Обновляем только при успехе.
     kept = tuple(k for k in row.manual if before[k] == draft[k])
@@ -110,6 +120,8 @@ class Edits(unittest.TestCase):
         self.assertEqual(a.values(), b.values())
         self.assertEqual(edit(a, "S", 30000), Row(15000, 2, 30000, ("S", "Q")))
         self.assertEqual(edit(b, "S", 30000), Row(10000, 3, 30000, ("S", "P")))
+        fourth = edit(edit(b, "S", 30000), "P", 7500)
+        self.assertEqual(fourth, Row(7500, 4, 30000, ("P", "S")))
 
     def test_six_orders_three_policies(self):
         inputs = {"P": 10000, "Q": 2, "S": 30000}
@@ -162,6 +174,8 @@ class Edits(unittest.TestCase):
     def test_zero_and_divisibility(self):
         row = Row(2500, 3, 7500)
         self.assertEqual(edit(row, "S", 10000), Row(2500, 4, 10000, ("S",)))
+        with self.assertRaisesRegex(NoPlan, "10000 не делится на 3 нацело.*Q"):
+            restore(row, {"Q": 3, "S": 10000})
         self.assertEqual(edit(row, "Q", 0).S, 0)
         free = Row(2500, 0, 0)
         self.assertEqual(edit(free, "S", 10000).Q, 4)
