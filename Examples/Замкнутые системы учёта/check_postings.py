@@ -75,6 +75,16 @@ class ServiceBook:
                    if a[1] == order and (a[0], b[0]) == (credit, debit))
 
 
+def check_acts(acts, journal):
+    """Расхождения в копейках. Начинаем с актов, включая акты без движений."""
+    accrued = Counter()
+    for credit, debit, amount in journal:
+        if debit[0] == DUE:
+            accrued[debit[1:]] += amount
+    return {key: acts.get(key, 0) - accrued[key] for key in acts.keys() | accrued.keys()
+            if acts.get(key, 0) != accrued[key]}
+
+
 def profile(history, as_of, days):
     """Брони одного номера по одному месту. В истории (день записи, дата кредита, дата дебета)."""
     changes = Counter()
@@ -103,6 +113,21 @@ class Examples(unittest.TestCase):
         self.assertEqual(book.turnover(order, PLANNED, DONE), 2)
         self.assertEqual(book.turnover(order, PLANNED, ORDER), 1)
         self.assertEqual(book.turnover(order, DUE, TOTAL), 1200_00)
+        self.assertEqual(check_acts({(order, act): 1200_00}, book.journal), {})
+
+    def test_missing_posting(self):
+        book = ServiceBook()
+        book.record(1, "Назначение", "З-7", 2)
+        book.record(2, "Оказание", "З-7", 2)
+        book.record(3, "Акт", "З-7", 2, act="А-1")
+        # Имитируем пропуск последней проводки в выгрузке.
+        journal = book.journal[:-1]
+        balances = Counter()
+        for credit, debit, amount in journal:
+            transfer(balances, credit, debit, amount)
+        self.assertEqual(balances, Counter())
+        acts = {("З-7", "А-1"): 1200_00}
+        self.assertEqual(check_acts(acts, journal), {("З-7", "А-1"): 1200_00})
 
     def test_rejection_and_retry(self):
         book = ServiceBook()
