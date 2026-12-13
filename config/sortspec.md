@@ -5,6 +5,7 @@ sorting-spec: |-
     < a-z by-metadata: order
   /folders Регистры правил
   /folders Поддержка инвариантов
+  /folders Замкнутые системы учёта
   /folders
     < a-z
 
