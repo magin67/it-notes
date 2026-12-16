@@ -1,0 +1,9 @@
+{
+  "id": "git-sync-on-quit",
+  "name": "Git Sync on Quit",
+  "version": "1.0.0",
+  "minAppVersion": "1.8.0",
+  "description": "Save open Markdown notes and run Obsidian Git's commit-and-sync queue when closing the vault.",
+  "author": "Local",
+  "isDesktopOnly": true
+}

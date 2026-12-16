@@ -1,4 +1,5 @@
 [
   "obsidian-git",
-  "custom-sort"
+  "custom-sort",
+  "git-sync-on-quit"
 ]
