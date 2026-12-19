@@ -185,7 +185,8 @@ def main():
             team.issue_terms()
         for day in args.day or [START, "2026-07-01"]:
             print_report(team, day)
-        print("\n? — ответ неизвестен. День окончания в срок не входит. Без --issue сохранены исходные сроки.")
+        note = "Сроки рассчитаны заново." if args.issue else "Сохранены исходные сроки."
+        print(f"\n? — ответ неизвестен. День окончания в срок не входит. {note}")
 
 
 if __name__ == "__main__":
