@@ -6,6 +6,7 @@ sorting-spec: |-
   /folders Регистры правил
   /folders Поддержка инвариантов
   /folders Замкнутые системы учёта
+  /folders Категории и свойства
   /folders
     < a-z
 
