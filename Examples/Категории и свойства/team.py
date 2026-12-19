@@ -22,7 +22,7 @@ FILTERS = {
     "daily": "Состав по возрасту на день",
     "recorded": "Состав по сроку",
     "fixed": "Состав по возрасту на старте",
-    "violation": "В сроке, но вне младшей группы",
+    "violation": "Нарушение условия возраста",
 }
 
 
@@ -160,7 +160,7 @@ def print_report(model, day):
     print(f"\n{day}   Младшая группа до {model.limit} лет   Начало {START}")
     print("Кто  Лет  Группа    Город      Заявка   На день   По сроку   На старте   Срок до")
     for r in model.report(day):
-        age = r["years"] if r["years"] is not None else "?"
+        age = r["years"] if r["years"] is not None else ("—" if r["birth"] else "?")
         print(f"{r['id']:<4} {age!s:>3}  {r['band'] or '—':<9} {r['city'] or '—':<10} "
               f"{yes_no(r['listed']):<8} {yes_no(r['daily']):<9} {yes_no(r['recorded']):<10} "
               f"{yes_no(r['fixed']):<11} {r['until_day'] or '—'}")
@@ -185,7 +185,7 @@ def main():
             team.issue_terms()
         for day in args.day or [START, "2026-07-01"]:
             print_report(team, day)
-        print("\n? — ответ неизвестен. Срок указан без последнего дня. Без --issue сохранены исходные сроки.")
+        print("\n? — ответ неизвестен. День окончания в срок не входит. Без --issue сохранены исходные сроки.")
 
 
 if __name__ == "__main__":

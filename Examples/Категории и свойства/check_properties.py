@@ -2,10 +2,13 @@
 
 Каждый тест получает пустую БД SQLite в памяти. Даты записаны как ГГГГ-ММ-ДД.
 Примеры независимы. У нормы две границы действия, у адреса только начало.
+В задаче о команде сравниваются возраст на дату, срок и возраст на старте.
 """
 
 import sqlite3
 import unittest
+
+from team import FILTERS, START, Team
 
 
 class Example(unittest.TestCase):
@@ -225,6 +228,125 @@ class Addresses(Example):
         ]:
             with self.subTest(row=row), self.assertRaises(sqlite3.IntegrityError):
                 self.db.execute("INSERT INTO assignment VALUES (?, ?, ?, ?, ?)", row)
+
+
+class Categories(unittest.TestCase):
+    """Опыт с возрастом, контекстом и составом команды."""
+
+    def setUp(self):
+        self.team = Team()
+        self.addCleanup(self.team.close)
+
+    def one(self, person="Ф1", day=START):
+        return self.team.report(day, person)[0]
+
+    def test_day_is_input_only(self):
+        n = self.team.db.total_changes
+        for day, age, group, variants in [
+            ("2026-06-29", 13, "Младшая", (0, 0, 0)),
+            ("2026-06-30", 13, "Младшая", (1, 1, 1)),
+            ("2026-07-01", 14, "Старшая", (0, 0, 1)),
+            ("2026-07-02", 14, "Старшая", (0, 0, 1)),
+        ]:
+            with self.subTest(day=day):
+                r = self.one(day=day)
+                self.assertEqual((r["years"], r["band"]), (age, group))
+                self.assertEqual((r["daily"], r["recorded"], r["fixed"]), variants)
+                self.assertEqual((r["listed"], r["until_day"], r["start_years"]), (1, "2026-07-01", 13))
+        self.assertEqual(self.team.db.total_changes, n)
+
+    def test_attribute_vs_stored_vs_derived(self):
+        for day, local, young in [
+            (START, ["Ф1", "Ф2"], ["Ф1", "Ф2", "Ф4"]),
+            ("2026-07-01", ["Ф1"], ["Ф2", "Ф4"]),
+            ("2026-07-02", ["Ф1"], ["Ф2"]),
+        ]:
+            self.assertEqual(self.team.members("male", day), (["Ф1", "Ф4"], ["Ф3"]))
+            self.assertEqual(self.team.members("in_city", day), (local, ["Ф3"]))
+            self.assertEqual(self.team.members("junior", day), (young, ["Ф3"]))
+            self.assertEqual(self.team.members("listed", day), (["Ф1", "Ф3", "Ф4"], []))
+        self.team.move("Ф2", "2026-07-01", "Ижевск")
+        self.assertEqual(self.one("Ф2", "2026-07-02")["in_city"], 1)
+        self.team.move("Ф2", "2026-07-03", None)
+        self.assertIsNone(self.one("Ф2", "2026-07-03")["in_city"])
+        self.assertEqual(self.one("Ф2", "2026-07-02")["in_city"], 1)
+
+    def test_unknown_is_not_no(self):
+        r = self.one("Ф3")
+        for field in ("years", "band", "junior", "daily", "fixed", "until_day"):
+            self.assertIsNone(r[field])
+        self.assertEqual((r["listed"], r["recorded"]), (1, 0))
+        self.team.edit("Ф3", birth=None, sex=None, listed=False)
+        self.assertEqual(self.one("Ф3")["daily"], 0)
+        self.team.edit("Ф3", birth="2015-03-20", sex="Мужской", listed=True)
+        self.assertEqual(self.one("Ф3")["daily"], 1)
+        self.assertEqual(self.one("Ф3")["recorded"], 0)
+        self.team.issue_terms()
+        self.assertEqual(self.one("Ф3")["recorded"], 1)
+
+    def test_correction_can_restore_eligibility(self):
+        day = "2026-07-01"
+        self.team.edit("Ф1", birth="2012-07-02", sex="Мужской", listed=True)
+        r = self.one(day=day)
+        self.assertEqual((r["daily"], r["recorded"], r["fixed"]), (1, 0, 1))
+        self.team.issue_terms()
+        self.assertEqual(self.one(day=day)["recorded"], 1)
+        self.assertEqual(self.one(day="2026-07-02")["recorded"], 0)
+
+    def test_correction_can_invalidate_term(self):
+        self.team.edit("Ф1", birth="2012-06-29", sex="Мужской", listed=True)
+        r = self.one()
+        self.assertEqual((r["daily"], r["recorded"], r["fixed"], r["violation"]), (0, 1, 0, 1))
+        self.team.edit("Ф1", birth=None, sex="Мужской", listed=True)
+        self.assertIsNone(self.one()["violation"])
+        self.assertEqual(self.team.members("violation", START), ([], ["Ф1"]))
+        self.team.issue_terms()
+        self.assertIsNone(self.one()["until_day"])
+
+    def test_rule_change(self):
+        self.team.set_limit(13)
+        self.assertEqual(self.team.members("violation", START), (["Ф1", "Ф4"], []))
+        self.assertEqual(self.team.members("fixed", START), ([], ["Ф3"]))
+        self.team.issue_terms()
+        self.assertEqual(self.team.members("recorded", START), ([], []))
+        self.team.set_limit(15)
+        self.team.issue_terms()
+        self.assertEqual(self.one()["until_day"], "2027-07-01")
+
+    def test_point_query_and_enumeration(self):
+        for day in (START, "2026-07-01", "2026-07-02"):
+            rows = {r["id"]: self.one(r["id"], day) for r in self.team.report(day)}
+            for field in FILTERS:
+                known, unknown = self.team.members(field, day)
+                for person, row in rows.items():
+                    expected = None if person in unknown else int(person in known)
+                    self.assertEqual(row[field], expected, (day, person, field))
+
+    def test_february_29_and_age_zero(self):
+        self.team.edit("Ф1", birth="2016-02-29", sex="Мужской", listed=True)
+        self.team.issue_terms()
+        self.assertEqual(self.one()["until_day"], "2030-03-01")
+        for day, age in [("2016-02-28", None), ("2016-02-29", 0), ("2028-02-28", 11),
+                         ("2028-02-29", 12), ("2030-02-28", 13), ("2030-03-01", 14)]:
+            r = self.one(day=day)
+            self.assertEqual(r["years"], age)
+            self.assertEqual(r["junior"], int(age is not None and age < 14))
+
+    def test_errors_leave_the_database_unchanged(self):
+        before = self.team.report(START)
+        for day in (None, "2026-02-29", "20260630", ""):
+            with self.assertRaises(ValueError):
+                self.team.report(day)
+        for limit in (0, 100, -1, 1.5):
+            with self.assertRaises(ValueError):
+                self.team.set_limit(limit)
+        with self.assertRaises(ValueError):
+            self.team.edit("Ф1", birth="2012-02-30", sex=None, listed=False)
+        with self.assertRaises(ValueError):
+            self.team.report(START, "Ф9")
+        with self.assertRaises(ValueError):
+            self.team.members("x", START)
+        self.assertEqual(self.team.report(START), before)
 
 
 if __name__ == "__main__":
