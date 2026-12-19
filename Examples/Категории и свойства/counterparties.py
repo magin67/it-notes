@@ -1,4 +1,4 @@
-"""Контрагенты. Запуск без аргументов показывает обе стороны регистра и наследование."""
+"""Контрагенты. Обе стороны регистра, свойства роли и данные владельца."""
 
 from contextlib import closing
 from datetime import date
@@ -62,6 +62,13 @@ class Counterparties:
     def cards(self):
         return self.db.execute("SELECT * FROM Карточки ORDER BY Ссылка").fetchall()
 
+    def counts(self, firm=None):
+        """Число ссылок роли и число разных владельцев в том же списке."""
+        return tuple(self.db.execute("""
+            SELECT count(*), count(DISTINCT Владелец) FROM ЗначенияКатегории
+            WHERE :firm IS NULL OR Фирма = :firm
+        """, {"firm": firm}).fetchone())
+
     def fields(self, ref):
         """Поле → (источник значения, значение)."""
         return {name: (source, value) for name, source, value in self.db.execute(
@@ -115,7 +122,7 @@ class Counterparties:
             raise ValueError(f"Нет владельца {owner}")
 
     def _write_role(self, ref, presentation, limit, specific):
-        """None возвращает наследование представления или снимает назначение лимита."""
+        """None возвращает представление владельца или снимает назначение лимита."""
         if limit is not None and (type(limit) is not int or not 0 <= limit < 2**63):
             raise ValueError("Укажите целый неотрицательный лимит или оставьте поле пустым")
         cur = self.db.execute("UPDATE Контрагенты SET СвоёПредставление=? WHERE Ссылка=?",
@@ -141,11 +148,16 @@ def show(model):
         print(f"{row['Ссылка']:<11} {row['Владелец']:<9} {row['ИмяФирмы']:<9} "
               f"{row['Представление']:<20} {row['Источник']:<9} "
               f"{row['Лимит'] if row['Лимит'] is not None else '—'}")
+    refs, owners = model.counts()
+    print(f"Контрагентов — {refs}. Разных владельцев в списке — {owners}.")
 
 
 if __name__ == "__main__":
     with closing(Counterparties()) as model:
         show(model)
+        for firm, title in model.firms().items():
+            refs, owners = model.counts(firm)
+            print(f"Только «{title}» — контрагентов {refs}, разных владельцев {owners}.")
         ref = model.lookup("О17", "О1")
         print("\nСобственные свойства по категориям владельцев")
         for card in model.cards():
@@ -160,7 +172,7 @@ if __name__ == "__main__":
         for ref in ("К1", "К2"):
             print(ref, "получает отрасль от", *model.fields(ref)["Отрасль"])
         model.edit_role("К2", None, 250)
-        print("\nВернули наследование К2. Ищем контрагента Ф17 для Беты")
+        print("\nК2 снова берёт представление у владельца. Ищем контрагента Ф17 для Беты")
         print("До регистрации —", model.lookup("Ф17", "О2") or "нет значения")
         print("Выдана ссылка", model.register("Ф17", "О2"))
         show(model)

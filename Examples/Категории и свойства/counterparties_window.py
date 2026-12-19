@@ -61,6 +61,8 @@ class PartyWindow:
         panel.rowconfigure(1, weight=1)
         ttk.Label(panel, text="2   Пространство значений категории «Контрагенты»",
                   style="Strong.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 8))
+        self.totals = ttk.Label(panel, style="Hint.TLabel")
+        self.totals.grid(row=0, column=0, sticky="e", pady=(0, 8))
         cols = ("Ссылка", "Владелец", "Категория владельца", "Фирма", "Представление", "Источник", "Лимит")
         self.table = ttk.Treeview(panel, columns=cols, show="headings", selectmode="browse", height=5)
         for key, width in zip(cols, (72, 90, 163, 138, 197, 90, 74)):
@@ -77,6 +79,12 @@ class PartyWindow:
             row=2, column=0, sticky="w", pady=(7, 0))
 
         editor = strip(3)
+        self.editor = editor
+        self.no_card = ttk.Label(
+            self.root, text="Владелец уже есть в базе. Для выбранной фирмы его роль ещё не задана.\n"
+                            "Нажмите «Зарегистрировать», чтобы получить ссылку контрагента.",
+            anchor="center", justify="center", style="Hint.TLabel",
+        )
         editor.columnconfigure((1, 4), weight=1)
         ttk.Separator(editor, orient="vertical").grid(row=0, column=2, rowspan=5, sticky="ns", padx=17)
         self.headings, self.labels, self.entries = [], {}, {}
@@ -92,8 +100,8 @@ class PartyWindow:
                 self.labels[key], self.entries[key] = label, entry
         self.labels["site"].configure(text="Сайт")
         self.labels["title"].configure(text="Представление")
-        self.labels["limit"].configure(text="Лимит")
-        self.use_owner = ttk.Checkbutton(editor, text="Наследовать представление владельца",
+        self.labels["limit"].configure(text="Лимит, тыс. руб.")
+        self.use_owner = ttk.Checkbutton(editor, text="Брать представление у владельца",
                                          variable=self.inherit, command=self.toggle)
         self.use_owner.grid(row=4, column=3, columnspan=2, sticky="w", pady=(7, 0))
         ttk.Label(editor, text="Изменения слева видны во всех ролях владельца.",
@@ -111,6 +119,8 @@ class PartyWindow:
         self.owner.configure(values=[f"{k}  {v}" for k, v in owners.items()])
         self.firm.configure(values=[f"{k}  {v}" for k, v in firms.items()])
         self.cards = {r["Ссылка"]: r for r in self.model.cards()}
+        refs, owners = self.model.counts()
+        self.totals.configure(text=f"Контрагентов — {refs}     Разных владельцев — {owners}")
         self.table.delete(*self.table.get_children())
         for i, (k, r) in enumerate(self.cards.items()):
             fields = (k, r["Владелец"], r["Категория"], f"{r['Фирма']}  {r['ИмяФирмы']}",
@@ -141,13 +151,14 @@ class PartyWindow:
             field.delete(0, "end")
         if not active:
             self.table.selection_remove(*self.table.selection())
-            for field in self.entries.values():
-                field.configure(state="disabled")
-            for title in self.headings:
-                title.configure(text="—")
-            self.notice.configure(text="Для этой пары пока нет контрагента. Поиск сам по себе его не создаёт.", fg="#445e74")
+            self.root.rowconfigure(3, minsize=self.editor.winfo_reqheight()+10)
+            self.editor.grid_remove()
+            self.no_card.grid(row=3, column=0, sticky="nsew", padx=16, pady=(0, 10))
+            self.notice.configure(text="При поиске изменений в базу не вносим.", fg="#445e74")
             return
 
+        self.no_card.grid_remove()
+        self.editor.grid()
         owner, firm = self.model.key(ref)
         self.owner.current(self.owners.index(owner))
         self.firm.current(self.firms.index(firm))
@@ -191,7 +202,7 @@ class PartyWindow:
         values = {k: entry.get().strip() for k, entry in self.entries.items()}
         try:
             if not self.inherit.get() and not values["title"]:
-                raise ValueError("Укажите своё представление или включите наследование.")
+                raise ValueError("Укажите своё представление или возьмите его у владельца.")
             limit = values["limit"]
             if limit and (not limit.isdecimal() or len(limit) > 19 or int(limit) >= 2**63):
                 raise ValueError("Введите целый неотрицательный лимит или оставьте поле пустым.")

@@ -3,7 +3,7 @@
 Каждый тест получает пустую БД SQLite в памяти. Даты записаны как ГГГГ-ММ-ДД.
 Примеры независимы. У нормы две границы действия, у адреса только начало.
 В задаче о команде сравниваются возраст на дату, срок и возраст на старте.
-В задаче о контрагентах проверяются оба направления регистра и наследование.
+В задаче о контрагентах проверяются оба направления регистра и свойства роли.
 """
 
 import sqlite3
@@ -393,7 +393,18 @@ class Roles(unittest.TestCase):
             with self.subTest(sql=sql), self.assertRaises(sqlite3.IntegrityError):
                 self.db.execute(sql)
 
-    def test_inheritance_in_one_firm(self):
+    def test_roles_and_owners(self):
+        # При фиксированной фирме каждой ссылке соответствует отдельный владелец.
+        self.assertEqual(self.model.counts("О1"), (2, 2))
+        self.assertEqual(self.model.counts("О2"), (1, 1))
+        self.assertEqual(self.model.counts(), (3, 2))
+        before = self.model.owners()
+        self.model.register("Ф17", "О2")
+        self.assertEqual(self.model.counts("О2"), (2, 2))
+        self.assertEqual(self.model.counts(), (4, 2))
+        self.assertEqual(self.model.owners(), before)
+
+    def test_owner_fields_in_one_firm(self):
         # Оба владельца имеют локальный номер 17, фирма у них одна.
         org = self.model.fields(self.model.lookup("О17", "О1"))
         person = self.model.fields(self.model.lookup("Ф17", "О1"))
