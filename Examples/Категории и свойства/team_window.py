@@ -84,7 +84,7 @@ class Window:
                  bg=page, fg=muted, font=text).pack(side="right")
 
         controls = strip(1)
-        ttk.Label(controls, text="Дата среза", style="Strong.TLabel").pack(side="left")
+        ttk.Label(controls, text="На дату", style="Strong.TLabel").pack(side="left")
         entry = ttk.Entry(controls, textvariable=self.date_input, width=12, font=text)
         entry.pack(side="left", padx=8)
         entry.bind("<Return>", lambda e: self.calculate())
@@ -129,7 +129,7 @@ class Window:
         edit = strip(4)
         self.who = ttk.Label(edit, style="Strong.TLabel")
         self.who.grid(row=0, column=0, columnspan=6, sticky="w", pady=(0, 8))
-        for i, caption in enumerate(["Дата рождения", "Пол по анкете", "Город с даты среза"]):
+        for i, caption in enumerate(["Дата рождения", "Пол по анкете", "Город проживания"]):
             ttk.Label(edit, text=caption, style="Hint.TLabel").grid(row=1, column=i, sticky="w")
         ttk.Entry(edit, textvariable=self.birth, width=15, font=text).grid(row=2, column=0, padx=(0, 12))
         ttk.Combobox(edit, values=("", *SEXES), textvariable=self.sex, state="readonly", width=13,
@@ -140,7 +140,7 @@ class Window:
         edit.columnconfigure(5, weight=1)
         ttk.Button(edit, text="Переоформить сроки", command=self.issue).grid(row=2, column=5, sticky="e", padx=(10, 0))
         ttk.Label(edit, style="Hint.TLabel", text="Дата рождения и заявка меняются для всего опыта. "
-                  "Город меняется с даты среза. Сроки для всех оформляются отдельно.").grid(
+                  "Город меняется с выбранной даты. Сроки для всех оформляются отдельно.").grid(
             row=3, column=0, columnspan=6, sticky="w", pady=(8, 0))
         self.notice = tk.Label(self.root, bg=page, fg=muted, anchor="w", font=text)
         self.notice.grid(row=5, column=0, sticky="ew", padx=19, pady=(0, 12))
@@ -150,7 +150,7 @@ class Window:
 
     def refresh(self):
         self.rows = {r["id"]: r for r in self.team.report(self.day)}
-        self.heading.configure(text=f"Срез на {display(self.day)}    ·    Младшая группа до {self.team.limit} лет"
+        self.heading.configure(text=f"На {display(self.day)}    ·    Младшая группа до {self.team.limit} лет"
                                "    ·    Срок до указанной даты, исключая её    ·    ?  нет данных")
         for i, (key, r) in enumerate(self.rows.items()):
             age = r["years"] if r["years"] is not None else ("—" if r["birth"] else "?")
@@ -183,7 +183,7 @@ class Window:
         self.listed.set(bool(r["listed"]))
         self.who.configure(text=f"Карточка {self.id}    ·    Выберите строку, измените данные и нажмите «Применить»")
         self.explanation.configure(text=f"{self.id}     Возраст на старте — {age_text(r['start_years'], r['birth'])}"
-                                   f"     /     на день среза — {age_text(r['years'], r['birth'])}"
+                                   f"     /     на выбранную дату — {age_text(r['years'], r['birth'])}"
                                    f"     /     пол по анкете — {r['sex'] or '?'}")
 
     def subset(self, event=None):
@@ -209,7 +209,7 @@ class Window:
 
     def ready(self):
         if self.date_input.get() != display(self.day) or self.limit_input.get() != str(self.team.limit):
-            self.message("Сначала примените дату среза и границу кнопкой «Рассчитать».", True)
+            self.message("Сначала примените выбранную дату и границу кнопкой «Рассчитать».", True)
             return False
         return True
 
