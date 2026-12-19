@@ -5,6 +5,7 @@ import tkinter as tk
 from tkinter import ttk
 from tkinter import font
 
+from demo_ui import configure
 from team import FILTERS, SEXES, START, Team, yes_no
 
 
@@ -46,29 +47,7 @@ class Window:
         root.protocol("WM_DELETE_WINDOW", self.close)
 
     def design(self):
-        style = ttk.Style()
-        style.theme_use("clam")
-        ink, accent, page, muted = "#172f49", "#006e67", "#edf2f6", "#445e74"
-        family = font.nametofont("TkDefaultFont").actual("family")
-        text = (family, 10)
-        bold = (family, 10, "bold")
-        line = font.Font(font=text).metrics("linespace")
-        style.configure(".", font=text, background="white", foreground=ink)
-        style.configure("TButton", padding=(9, 6), borderwidth=0, background="#e5edf3")
-        style.map("TButton", background=[("active", "#cfdde8")])
-        style.configure("Go.TButton", font=bold, background=accent, foreground="white")
-        style.map("Go.TButton", background=[("active", "#00564e")])
-        style.configure("Title.TLabel", font=(family, 17, "bold"), background=page)
-        style.configure("Strong.TLabel", font=bold)
-        style.configure("Hint.TLabel", foreground=muted)
-        style.configure("Treeview", rowheight=line+15, background="white", fieldbackground="white",
-                        borderwidth=0, font=text)
-        style.configure("Treeview.Heading", foreground=ink, background="#dce8f0", font=bold,
-                        padding=(3, 8), relief="flat")
-        style.map("Treeview", background=[("selected", "#c8ebe5")], foreground=[("selected", ink)])
-        style.configure("TEntry", padding=5)
-        style.configure("TCombobox", padding=4)
-        self.root.option_add("*TCombobox*Listbox.font", text)
+        text, bold, page, muted = configure(self.root)
         self.root.columnconfigure(0, weight=1)
         self.root.rowconfigure(2, weight=1)
 
@@ -80,6 +59,7 @@ class Window:
         top = tk.Frame(self.root, bg=page)
         top.grid(row=0, column=0, sticky="ew", padx=17, pady=12)
         ttk.Label(top, text="Состав команды", style="Title.TLabel").pack(side="left")
+        ttk.Button(top, text="Контрагенты", command=self.open_parties).pack(side="right", padx=(12, 0))
         tk.Label(top, text=f"Начало турнира   {display(START)}     /     Изменения только в памяти",
                  bg=page, fg=muted, font=text).pack(side="right")
 
@@ -242,6 +222,13 @@ class Window:
         self.limit_input.set(str(self.team.limit))
         self.filters.current(list(FILTERS).index("junior"))
         self.refresh()
+
+    def open_parties(self):
+        from counterparties_window import PartyWindow
+        if not hasattr(self, "parties") or not self.parties.root.winfo_exists():
+            self.parties = PartyWindow(tk.Toplevel(self.root))
+        self.parties.root.deiconify()
+        self.parties.root.lift()
 
     def close(self):
         self.team.close()

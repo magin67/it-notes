@@ -3,11 +3,13 @@
 Каждый тест получает пустую БД SQLite в памяти. Даты записаны как ГГГГ-ММ-ДД.
 Примеры независимы. У нормы две границы действия, у адреса только начало.
 В задаче о команде сравниваются возраст на дату, срок и возраст на старте.
+В задаче о контрагентах проверяются оба направления регистра и наследование.
 """
 
 import sqlite3
 import unittest
 
+from counterparties import Counterparties
 from team import FILTERS, START, Team
 
 
@@ -347,6 +349,107 @@ class Categories(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.team.members("x", START)
         self.assertEqual(self.team.report(START), before)
+
+
+class Roles(unittest.TestCase):
+    def setUp(self):
+        self.model = Counterparties()
+        self.addCleanup(self.model.close)
+        self.db = self.model.db
+
+    def test_round_trip(self):
+        count = self.db.total_changes
+        for ref, owner, firm in [("К1", "О17", "О1"), ("К2", "О17", "О2"), ("К3", "Ф17", "О1")]:
+            self.assertEqual(self.model.lookup(owner, firm), ref)
+            self.assertEqual(self.model.key(ref), (owner, firm))
+        self.assertIsNone(self.model.lookup("Ф17", "О2"))
+        self.assertEqual(self.db.total_changes, count)
+        with self.assertRaises(ValueError):
+            self.model.key("К4")
+
+    def test_register_once(self):
+        ref = self.model.register("Ф17", "О2")
+        self.assertEqual(self.model.key(ref), ("Ф17", "О2"))
+        self.assertEqual(self.model.register("Ф17", "О2"), ref)
+        self.assertEqual(len(self.model.cards()), 4)
+        self.assertEqual(self.model.fields(ref)["ФИО"], ("Ф17", "Иванов И. И."))
+        self.assertEqual(self.model.fields(ref)["Лимит"], (ref, None))
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_keys_and_references(self):
+        for owner, firm in [
+            ("О17", "О1"), ("Ф17", "О1"), ("О999", "О1"), ("Ф999", "О1"),
+            ("К1", "О1"), ("Ф17", "Ф17"), ("Ф17", "О17"), (None, "О1"), ("О17", None),
+        ]:
+            with self.subTest(owner=owner, firm=firm), self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute("INSERT INTO Контрагенты(Ссылка, Владелец, Фирма) VALUES ('К4', ?, ?)",
+                                (owner, firm))
+        for sql in [
+            "UPDATE Контрагенты SET Фирма='О2' WHERE Ссылка='К3'",
+            "DELETE FROM Физлица WHERE Ссылка='Ф17'",
+            "DELETE FROM Организации WHERE Ссылка='О17'",
+            "INSERT INTO Лимиты VALUES ('О17',99)",
+        ]:
+            with self.subTest(sql=sql), self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute(sql)
+
+    def test_inheritance_in_one_firm(self):
+        # Оба владельца имеют локальный номер 17, фирма у них одна.
+        org = self.model.fields(self.model.lookup("О17", "О1"))
+        person = self.model.fields(self.model.lookup("Ф17", "О1"))
+        self.assertEqual(org["Наименование"], ("О17", "Вектор"))
+        self.assertEqual(org["Сайт"], ("О17", "vector.example"))
+        self.assertEqual(org["Отрасль"], ("О17", "Производство"))
+        self.assertEqual(person["ФИО"], ("Ф17", "Иванов И. И."))
+        self.assertEqual(person["Дата рождения"], ("Ф17", "1980-03-12"))
+        self.assertNotIn("Дата рождения", org)
+        self.assertNotIn("Отрасль", person)
+        self.assertNotIn("Сайт", person)
+
+    def test_shared_attributes_and_local_state(self):
+        self.model.edit_owner("О17", "Вектор Плюс", "Торговля", "plus.example")
+        self.model.edit_role("К1", None, 0)
+        for ref, limit in [("К1", 0), ("К2", 250)]:
+            data = self.model.fields(ref)
+            self.assertEqual(data["Отрасль"], ("О17", "Торговля"))
+            self.assertEqual(data["Сайт"], ("О17", "plus.example"))
+            self.assertEqual(data["Представление"], ("О17", "Вектор Плюс"))
+            self.assertEqual(data["Лимит"], (ref, limit))
+        self.model.edit_role("К1", None, None)
+        self.assertEqual(self.model.fields("К1")["Лимит"], ("К1", None))
+
+    def test_explicit_presentation_even_if_equal(self):
+        self.model.edit_role("К2", "Вектор", 250)
+        self.model.edit_owner("О17", "Новое имя", "Торговля")
+        self.assertEqual(self.model.fields("К2")["Представление"], ("К2", "Вектор"))
+        self.assertEqual(self.model.fields("К2")["Наименование"], ("О17", "Новое имя"))
+        self.model.edit_role("К2", None, 250)
+        self.assertEqual(self.model.fields("К2")["Представление"], ("О17", "Новое имя"))
+        self.model.edit_role("К3", "Покупатель 17", 30)
+        self.assertEqual(self.model.fields("К3")["Представление"], ("К3", "Покупатель 17"))
+
+    def test_role_fields(self):
+        field = "Код фирмы на портале"
+        card = "Номер карты лояльности"
+        self.assertEqual(self.model.specific("К1"), {field: "А-15"})
+        self.assertEqual(self.model.specific("К2"), {field: None})
+        self.assertEqual(self.model.specific("К3"), {card: "0037"})
+        self.model.edit_role("К2", None, 250, {field: "Б-12"})
+        self.assertEqual(self.model.fields("К2")[field], ("К2", "Б-12"))
+        self.assertEqual(self.model.fields("К1")[field], ("К1", "А-15"))
+        for ref, bad in [("К3", field), ("К1", card)]:
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute("INSERT INTO ЗначенияРоли VALUES (?, ?, '001')", (ref, bad))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE ЗначенияРоли SET Контрагент='К1' WHERE Контрагент='К3'")
+
+    def test_card_edit_is_atomic(self):
+        before = self.model.fields("К1")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.model.save_card("К1", name="Новое имя", detail="Другая отрасль", site="new.example",
+                                 presentation="Изменено", limit=1, specific={"Номер карты лояльности": "0045"})
+        self.assertEqual(self.model.fields("К1"), before)
+        self.assertEqual(self.model.fields("К2")["Представление"], ("О17", "Вектор"))
 
 
 if __name__ == "__main__":
