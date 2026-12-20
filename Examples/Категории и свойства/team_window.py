@@ -59,9 +59,10 @@ class Window:
         top = tk.Frame(self.root, bg=page)
         top.grid(row=0, column=0, sticky="ew", padx=17, pady=12)
         ttk.Label(top, text="Состав команды", style="Title.TLabel").pack(side="left")
+        ttk.Button(top, text="Аналитика и счета", command=self.open_analytics).pack(side="right", padx=(9, 0))
         ttk.Button(top, text="Табличные части", command=self.open_lines).pack(side="right")
         ttk.Button(top, text="Контрагенты", command=self.open_parties).pack(side="right", padx=(12, 0))
-        tk.Label(top, text=f"Начало турнира   {display(START)}     /     Изменения только в памяти",
+        tk.Label(top, text=f"Начало турнира   {display(START)}",
                  bg=page, fg=muted, font=text).pack(side="right")
 
         controls = strip(1)
@@ -224,6 +225,13 @@ class Window:
         self.filters.current(list(FILTERS).index("junior"))
         self.refresh()
 
+    def open_analytics(self):
+        from analytics_window import AnalyticsWindow
+        if not hasattr(self, "analytics") or not self.analytics.root.winfo_exists():
+            self.analytics = AnalyticsWindow(tk.Toplevel(self.root))
+        self.analytics.root.deiconify()
+        self.analytics.root.lift()
+
     def open_lines(self):
         from document_lines_window import LinesWindow
         if not hasattr(self, "lines") or not self.lines.root.winfo_exists():
@@ -239,7 +247,8 @@ class Window:
         self.parties.root.lift()
 
     def close(self):
-        for window in (getattr(self, "lines", None), getattr(self, "parties", None)):
+        for window in (getattr(self, "lines", None), getattr(self, "parties", None),
+                       getattr(self, "analytics", None)):
             if window and window.root.winfo_exists():
                 window.close()
         self.team.close()
