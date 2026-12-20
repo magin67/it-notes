@@ -153,11 +153,22 @@ class LinesWindow:
         self.effect.grid(row=1, column=0, sticky="w", pady=(5, 0))
         self.upgrade = ttk.Button(bottom, text="Перейти к версии 2", style="Go.TButton", command=self.migrate)
         self.upgrade.grid(row=0, column=1, rowspan=2)
-        self.notice = tk.Label(self.root, anchor="w", justify="left", bg=page, font=text, height=2, wraplength=800)
-        self.notice.grid(row=5, column=0, sticky="ew", padx=19, pady=(0, 10))
+        report = tk.Frame(self.root, bg=page)
+        report.grid(row=5, column=0, sticky="ew", padx=19, pady=(0, 10))
+        report.columnconfigure(0, weight=1)
+        self.notice = tk.Text(report, width=1, height=3, wrap="word", font=text, bg=page,
+                              borderwidth=0, highlightthickness=0, state="disabled")
+        self.notice.grid(row=0, column=0, sticky="ew")
+        scroll = ttk.Scrollbar(report, command=self.notice.yview)
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.notice.configure(yscrollcommand=scroll.set)
 
     def message(self, text, error=False):
-        self.notice.configure(text=text, fg="#a33318" if error else "#006e67")
+        self.notice.configure(state="normal", fg="#a33318" if error else "#006e67")
+        self.notice.delete("1.0", "end")
+        self.notice.insert("1.0", text)
+        self.notice.yview_moveto(0)
+        self.notice.configure(state="disabled")
 
     def index(self):
         selected = self.table.selection()
@@ -234,7 +245,9 @@ class LinesWindow:
         row = self.rows[index]
         key = tuple(row[name] for name in self.keys)
         name = self.field.get()
-        changes = {name: self.value.get()} if name and self.value.get() != ("" if row[name] is None else str(row[name])) else {}
+        changes = {}
+        if name and self.value.get() != ("" if row[name] is None else str(row[name])):
+            changes[name] = self.value.get()
         try:
             qty = parse_quantity(self.quantity.get())
             self.model.edit(key, quantity=qty, extra=changes)
@@ -290,7 +303,7 @@ class LinesWindow:
             self.model.upgrade()
         except MergeConflict as e:
             count = len(e.conflicts)
-            self.message(f"Перенос отменён. Коллизий — {count}. Исходные данные сохранены.\n{e.conflicts[0]}", True)
+            self.message(f"Перенос отменён. Коллизий — {count}. Исходные данные сохранены.\n{e}", True)
             return
         except sqlite3.IntegrityError:
             self.message("Итоговое количество выходит за допустимые пределы. Перенос отменён.", True)
