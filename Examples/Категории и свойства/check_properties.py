@@ -11,7 +11,7 @@ import sqlite3
 import unittest
 
 from counterparties import Counterparties
-from document_lines import DocumentLines, MergeConflict, NEW_KEY
+from document_lines import DocumentLines, MergeConflict, NEW_KEY, SERVICE, USER
 from team import FILTERS, START, Team
 
 
@@ -501,15 +501,118 @@ class Lines(unittest.TestCase):
         self.extend()
         self.assertEqual(self.model.key(), ("Владелец", "НомерСтроки"))
         column = self.db.execute("PRAGMA table_info(Товары)").fetchall()[-1]
-        self.assertEqual(tuple(column)[1:], (self.place, "INTEGER", 0, None, 0))
+        self.assertEqual(tuple(column)[1:], ("П_" + self.place, "INTEGER", 0, None, 0))
         for doc, original in before.items():
-            self.assertEqual([dict(r) for r in self.model.rows(doc, service=True)], original)
+            rows = self.model.rows(doc)
+            self.assertEqual([{k: r[k] for k in original[0]} for r in rows], original)
         self.model.edit(("Н1", 1), quantity=5)
         self.assertEqual(self.model.rows("Н1", 1)[0]["Сумма"], 500)
         self.assertEqual(self.model.rows("Н1", 1)[0][self.place], 12)
-        self.assertIsNone(self.model.rows("СФ1", 1)[0][self.place])
+        self.assertNotIn(self.place, self.model.rows("СФ1", 1)[0].keys())
         self.model.add_line("Н1", "Шкаф", 1, 200)
         self.assertIsNone(self.model.rows("Н1", 4)[0][self.place])
+
+    def test_two_projections_of_one_storage(self):
+        self.extend()
+        self.assertEqual(self.model.bindings(), {"Накладные": USER, "Счета-фактуры": SERVICE})
+        self.assertNotIn("Примечание", self.model.rows("Н1")[0].keys())
+        self.assertEqual(self.model.rows("СФ1")[0]["Примечание"], "По накладной Н1")
+        with self.assertRaises(ValueError):
+            self.model.edit(("СФ1", 1), quantity=8, extra={self.place: 9})
+        self.assertEqual(self.model.rows("СФ1")[0]["Количество"], 4)
+        self.model.set_level("Счета-фактуры", USER)
+        self.assertIsNone(self.model.rows("СФ1")[0][self.place])
+        self.model.edit(("СФ1", 1), extra={self.place: 9})
+        self.model.set_level("Счета-фактуры", SERVICE)
+        self.model.edit(("СФ1", 1), quantity=6)
+        self.model.set_level("Счета-фактуры", USER)
+        self.assertEqual(self.model.rows("СФ1")[0][self.place], 9)
+        self.assertEqual(self.model.rows("Н1")[0][self.place], 12)
+
+    def test_level_belongs_to_the_owner_category(self):
+        self.extend()
+        with self.db:
+            self.db.execute("INSERT INTO Документы VALUES ('Н2', 'Накладные')")
+        self.model.add_line("Н2", "Стол", 1, 100)
+        self.model.set_level("Накладные", SERVICE)
+        for doc in ("Н1", "Н2"):
+            self.assertNotIn(self.place, self.model.rows(doc)[0].keys())
+            self.assertIn("Примечание", self.model.rows(doc)[0].keys())
+        self.model.set_level("Накладные", USER)
+        self.assertEqual(self.model.rows("Н1")[0][self.place], 12)
+        self.assertIsNone(self.model.rows("Н2")[0][self.place])
+        self.assertNotIn(self.place, self.model.rows("СФ1")[0].keys())
+        with self.assertRaises(ValueError):
+            self.model.set_level("Н1", SERVICE)
+        with self.assertRaises(ValueError):
+            self.model.set_level("Накладные", "Полный")
+
+    def test_exclusion_is_reversible_and_shared(self):
+        self.extend()
+        self.model.set_active("Примечание", True)
+        self.assertEqual(self.model.rows("Н1")[0]["Примечание"], "До обеда")
+        self.model.edit(("Н1", 1), extra={"Примечание": "Первая"})
+        self.model.set_active("Примечание", False)
+        self.assertNotIn("Примечание", self.model.rows("Н1")[0].keys())
+        self.assertIn("Примечание", self.model.rows("СФ1")[0].keys())
+        self.model.set_level("Счета-фактуры", USER)
+        self.model.set_active(self.place, False)
+        for doc in self.model.documents():
+            self.assertNotIn(self.place, self.model.rows(doc)[0].keys())
+        self.model.set_active("Примечание", True)
+        self.assertEqual(self.model.rows("Н1")[0]["Примечание"], "Первая")
+        self.assertEqual(self.model.rows("СФ1")[0]["Примечание"], "По накладной Н1")
+        for field in ("Количество", "Сумма", "Владелец", "НомерСтроки", "Цена"):
+            with self.assertRaises(ValueError):
+                self.model.set_active(field, False)
+
+    def test_hidden_values_still_block_merge(self):
+        self.extend()
+        self.model.set_active(self.place, False)
+        self.model.edit(("Н1", 1), quantity=3)
+        with self.assertRaisesRegex(MergeConflict, "№ 1 — 12, № 2 — 15"):
+            self.model.upgrade()
+        self.assertEqual(self.model.version, 1)
+        self.assertNotIn(self.place, self.model.rows("Н1")[0].keys())
+        self.model.set_active(self.place, True)
+        self.model.edit(("Н1", 2), extra={self.place: 12})
+        self.model.set_active(self.place, False)
+        self.model.upgrade()
+        self.assertNotIn(self.place, self.model.rows("Н1")[0].keys())
+        self.model.set_active(self.place, True)
+        self.model.set_active("Примечание", True)
+        row = self.model.rows("Н1")[0]
+        self.assertEqual((row[self.place], row["Примечание"], row["Количество"]), (12, "До обеда", 5))
+        self.assertEqual(self.model.bindings()["Счета-фактуры"], SERVICE)
+
+    def test_db_rejects_inactive_writes(self):
+        self.model.add_attribute(self.place, "Целое число")
+        for version in (1, 2):
+            for sql in [
+                """UPDATE Товары SET "П_Грузовое место"=1 WHERE Владелец='СФ1'""",
+                "UPDATE Товары SET С_Примечание=NULL WHERE Владелец='Н1'",
+            ]:
+                with self.subTest(version=version, sql=sql), self.assertRaises(sqlite3.IntegrityError), self.db:
+                    self.db.execute(sql)
+            if version == 1:
+                with self.assertRaises(sqlite3.IntegrityError), self.db:
+                    self.db.execute("""INSERT INTO Товары
+                        (Владелец, НомерСтроки, Номенклатура, Количество, Цена, "П_Грузовое место")
+                        VALUES ('СФ1', 3, 'Стул', 1, 30, 7)""")
+                self.model.upgrade()
+
+    def test_same_title_different_columns(self):
+        user_note = self.model.add_attribute("Примечание", "Строка")
+        self.assertEqual(user_note, "Примечание [П]")
+        self.model.set_active("Примечание [С]", True)
+        for n in (1, 2):
+            self.model.edit(("Н1", n), extra={user_note: "Из расширения"})
+        self.model.upgrade()
+        row = self.model.rows("Н1")[0]
+        self.assertEqual((row["Примечание [С]"], row[user_note]), ("До обеда", "Из расширения"))
+        self.assertNotIn(user_note, self.model.rows("СФ1")[0].keys())
+        self.model.set_active("Примечание [С]", False)
+        self.assertIn(user_note, self.model.rows("Н1")[0].keys())
 
     def test_only_optional_non_key_fields(self):
         self.extend()
@@ -528,7 +631,7 @@ class Lines(unittest.TestCase):
 
     def test_atomic_column_creation(self):
         # Имитируем ошибку изменения таблицы уже после записи описания.
-        self.db.execute("ALTER TABLE Товары ADD COLUMN Серия TEXT")
+        self.db.execute("ALTER TABLE Товары ADD COLUMN П_Серия TEXT")
         with self.assertRaises(sqlite3.OperationalError):
             self.model.add_attribute("Серия", "Строка")
         self.assertEqual(self.model.attributes(), {})
@@ -545,14 +648,17 @@ class Lines(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.model.fill_example()
         with self.assertRaises(sqlite3.IntegrityError):
-            self.db.execute("""UPDATE Товары SET "Грузовое место" = 'текст'""")
+            self.db.execute("""UPDATE Товары SET "П_Грузовое место" = 'текст'""")
         self.assertEqual(self.snapshot(), before)
 
     def test_conflict_blocks_every_document(self):
         self.extend()
         self.model.add_attribute("Комментарий", "Строка")
         self.model.edit(("Н1", 1), extra={"Комментарий": "Только эта строка"})
+        self.model.set_level("Счета-фактуры", USER)
         self.model.add_line("СФ1", "Стол", 1, 100)
+        self.model.set_active("Примечание", True)
+        self.model.edit(("СФ1", 3), extra={"Примечание": "По накладной Н1"})
         self.model.edit(("СФ1", 3), extra={self.place: 0})
         before = self.snapshot()
         with self.assertRaises(MergeConflict) as error:
@@ -569,6 +675,7 @@ class Lines(unittest.TestCase):
         self.model.add_attribute("Партия", "Строка")
         for i in (1, 2):
             self.model.edit(("Н1", i), extra={self.place: 12, "Партия": "0012"})
+        self.model.set_level("Счета-фактуры", USER)
         self.model.edit(("СФ1", 1), extra={self.place: 0})
         self.model.upgrade()
         self.assertEqual(self.model.key(), NEW_KEY)
@@ -577,7 +684,9 @@ class Lines(unittest.TestCase):
         row = self.model.rows("Н1")[0]
         self.assertEqual((row["Сумма"], row[self.place], row["Партия"]), (400, 12, "0012"))
         self.assertEqual(self.model.rows("СФ1")[0][self.place], 0)
-        self.assertNotIn(self.place, self.model.rows("Н1", service=True)[0].keys())
+        self.model.set_level("Накладные", SERVICE)
+        self.assertNotIn(self.place, self.model.rows("Н1")[0].keys())
+        self.model.set_level("Накладные", USER)
         self.model.add_attribute("Автор", "Строка")
         self.model.edit(("Н1", "Стол", 100), quantity=1, extra={"Автор": "Иванов"})
         self.assertEqual(self.model.rows("Н1")[0][self.place], 12)

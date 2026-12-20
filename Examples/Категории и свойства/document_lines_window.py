@@ -5,9 +5,7 @@ import tkinter as tk
 from tkinter import font, simpledialog, ttk
 
 from demo_ui import configure
-from document_lines import DocumentLines, MergeConflict, TYPES
-
-PLACE = "Грузовое место"
+from document_lines import DocumentLines, MergeConflict, PLACE, SERVICE, TYPES, USER
 
 
 class NewLine(simpledialog.Dialog):
@@ -46,16 +44,111 @@ class NewLine(simpledialog.Dialog):
         return False
 
 
+class Compositions:
+    """Общая настройка двух составов и назначения для каждого вида владельцев."""
+
+    def __init__(self, app):
+        self.app = app
+        self.model = app.model
+        self.root = tk.Toplevel(app.root)
+        self.root.transient(app.root)
+        self.root.title("Товары   ·   Составы и владельцы")
+        self.root.configure(bg="#edf2f6")
+        self.root.columnconfigure(0, weight=1)
+        self.root.rowconfigure(1, weight=1)
+        top = ttk.Frame(self.root, padding=14)
+        top.grid(row=0, column=0, sticky="ew", padx=12, pady=10)
+        top.columnconfigure(0, weight=1)
+        for i, caption in enumerate(("Владелец", "Свойство", "Тип значения", "Уровень состава")):
+            ttk.Label(top, text=caption, style="Strong.TLabel").grid(row=0, column=i, sticky="w")
+        self.levels = {}
+        for i, (kind, level) in enumerate(self.model.bindings().items(), 1):
+            for j, value in enumerate((kind, "Товары", "Товарная позиция")):
+                ttk.Label(top, text=value).grid(row=i, column=j, sticky="w", padx=(0, 30))
+            combo = ttk.Combobox(top, state="readonly", values=(SERVICE, USER), width=21)
+            combo.grid(row=i, column=3, sticky="ew", pady=(6, 0))
+            combo.set(level)
+            combo.bind("<<ComboboxSelected>>", lambda e, owner=kind: self.assign(owner))
+            self.levels[kind] = combo
+
+        body = ttk.Frame(self.root, padding=14)
+        body.grid(row=1, column=0, sticky="nsew", padx=12)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(1, weight=1)
+        ttk.Label(body, text="Составы категории «Товарная позиция»", style="Strong.TLabel").grid(
+            row=0, column=0, sticky="w", pady=(0, 9))
+        cols = ("Атрибут", "Тип", SERVICE, USER)
+        self.matrix = ttk.Treeview(body, columns=cols, show="headings", selectmode="browse", height=7)
+        for i, (col, width) in enumerate(zip(cols, (250, 142, 128, 169))):
+            self.matrix.heading(col, text=col)
+            self.matrix.column(col, width=width, anchor="w" if i < 2 else "center")
+        self.matrix.tag_configure("optional", background="#e9f4f4")
+        self.matrix.grid(row=1, column=0, sticky="nsew")
+        scroll = ttk.Scrollbar(body, orient="vertical", command=self.matrix.yview)
+        scroll.grid(row=1, column=1, sticky="ns")
+        self.matrix.configure(yscrollcommand=scroll.set)
+        self.matrix.bind("<<TreeviewSelect>>", lambda e: self.pick())
+        self.action = ttk.Button(body, command=self.toggle, style="Go.TButton")
+        self.action.grid(row=2, column=0, sticky="e", pady=(10, 0))
+        self.info = ttk.Label(body, style="Hint.TLabel", wraplength=390)
+        self.info.grid(row=2, column=0, sticky="w", pady=(10, 0))
+        foot = tk.Frame(self.root, bg="#edf2f6")
+        foot.grid(row=2, column=0, sticky="ew", padx=16, pady=10)
+        tk.Label(foot, bg="#edf2f6", fg="#445e74", text="Изменения применяются сразу. Исключённые значения остаются в регистре.").pack(side="left")
+        ttk.Button(foot, text="Готово", command=self.root.destroy).pack(side="right", padx=(12, 0))
+        self.root.bind("<Escape>", lambda e: self.root.destroy())
+        self.refresh(app.field.get())
+        self.root.update_idletasks()
+        self.root.minsize(self.root.winfo_reqwidth(), self.root.winfo_reqheight())
+        self.root.grab_set()
+
+    def assign(self, kind):
+        self.model.set_level(kind, self.levels[kind].get())
+        self.app.refresh(self.app.index())
+
+    def refresh(self, selected):
+        self.fields = self.model.fields()
+        self.matrix.delete(*self.matrix.get_children())
+        for name, kind in (("Номенклатура", "Номенклатура"), ("Количество", "Число"),
+                           ("Цена", "Число"), ("Сумма", "Число")):
+            self.matrix.insert("", "end", iid=name, values=(name, kind, "Да", "Да"))
+        for label, field in self.fields.items():
+            levels = ["Да" if field[level] else "—" for level in (SERVICE, USER)]
+            self.matrix.insert("", "end", iid=label, values=(label, field["Тип"], *levels), tags=("optional",))
+        target = selected if selected in self.fields else next(iter(self.fields))
+        self.matrix.selection_set((target,))
+        self.matrix.see(target)
+        self.pick()
+
+    def pick(self):
+        chosen = self.matrix.selection()
+        if not chosen:
+            return
+        field = self.fields.get(chosen[0])
+        if field is None:
+            self.info.configure(text="Служебное поле. Состав этой части фиксирован.")
+            self.action.configure(state="disabled", text="Исключение недоступно")
+        else:
+            self.info.configure(text=f"Колонка в SQLite — {field['Код']}")
+            text = "Исключить из пользовательского" if field[USER] else "Вернуть в пользовательский"
+            self.action.configure(state="normal", text=text)
+
+    def toggle(self):
+        name = self.matrix.selection()[0]
+        self.model.set_active(name, not self.fields[name][USER])
+        self.refresh(name)
+        self.app.refresh(self.app.index(), name)
+
+
 class LinesWindow:
     def __init__(self, root):
         self.root = root
         root.title("Категории и свойства   ·   Табличные части")
         self.model = DocumentLines()
         self.docs = list(self.model.documents())
-        self.service = tk.BooleanVar(master=root)
         self.design()
         self.refresh()
-        self.message("Начните с «Добавить атрибут». Колонка появится в обоих документах.")
+        self.message("Добавьте «Грузовое место» и сравните Н1 и СФ1. В «Составах и владельцах» можно изменить назначение.")
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.update_idletasks()
         root.minsize(root.winfo_reqwidth(), root.winfo_reqheight())
@@ -92,9 +185,8 @@ class LinesWindow:
         self.document.bind("<<ComboboxSelected>>", lambda e: self.refresh())
         ttk.Label(bar, text="Товары   /   Тип значения «Товарная позиция»",
                   style="Strong.TLabel").pack(side="left")
-        self.projection = ttk.Checkbutton(bar, text="Служебная проекция", variable=self.service,
-                                          command=lambda: self.refresh(self.index()))
-        self.projection.pack(side="right")
+        self.settings = ttk.Button(bar, text="Составы и владельцы…", command=self.compositions)
+        self.settings.pack(side="right")
         self.table = ttk.Treeview(main, show="headings", selectmode="browse", height=4)
         self.table.grid(row=1, column=0, sticky="nsew")
         self.table.tag_configure("odd", background="#f3f7fa")
@@ -184,12 +276,17 @@ class LinesWindow:
                 self.value.focus_set()
                 self.value.selection_range(0, "end")
 
+    def compositions(self):
+        self.dialog = Compositions(self)
+
     def refresh(self, index=0, field=None):
         self.owner = self.docs[self.document.current()]
-        self.attrs = self.model.attributes()
+        kind = self.model.documents()[self.owner]
+        level = self.model.bindings()[kind]
+        self.attrs = {name: r["Тип"] for name, r in self.model.fields(self.owner).items()}
         self.keys = self.model.key()
         v1 = self.model.version == 1
-        self.rows = self.model.rows(self.owner, service=self.service.get())
+        self.rows = self.model.rows(self.owner)
         self.columns = self.rows[0].keys()[1:]
         self.table.delete(*self.table.get_children())
         self.table.configure(columns=self.columns)
@@ -205,8 +302,8 @@ class LinesWindow:
         self.table.selection_set(str(index))
         self.table.see(str(index))
         self.totals.configure(text=f"Строк — {len(self.rows)}      Итого — {sum(r['Сумма'] for r in self.rows)} руб.")
-        self.schema.configure(text=f"Добавлено колонок в SQLite — {len(self.attrs)}")
-        choices = [] if self.service.get() else list(self.attrs)
+        self.schema.configure(text=f"{kind}   ·   {level} состав")
+        choices = list(self.attrs)
         selected = field or self.field.get()
         self.field.configure(values=choices, state="readonly" if choices else "disabled")
         self.field.set(selected if selected in choices else (choices[0] if choices else ""))
@@ -215,10 +312,9 @@ class LinesWindow:
         self.effect.configure(text="В обоих документах строки с одинаковыми товаром и ценой объединятся."
                               if v1 else "Строки сгруппированы внутри каждого документа. Для повтора сбросьте опыт.")
         self.upgrade.configure(state="normal" if v1 else "disabled")
-        self.fill.configure(state="normal" if v1 and self.attrs.get(PLACE) == "Целое число" else "disabled")
+        self.fill.configure(state="normal" if v1 and self.owner == "Н1" and self.attrs.get(PLACE) == "Целое число" else "disabled")
         self.pick()
-        self.message("Служебная проекция скрывает дополнительные поля. Измените количество и проверьте полную запись."
-                     if self.service.get() else "Перед переходом на другую строку нажмите «Применить».")
+        self.message(f"{kind} → Товары   ·   {level} состав. Перед сменой строки нажмите «Применить».")
 
     @staticmethod
     def put(entry, value):
@@ -255,8 +351,7 @@ class LinesWindow:
             self.message(str(e), True)
             return
         self.refresh(index)
-        self.message("Количество записано. Проверьте пользовательские поля, отключив проекцию."
-                     if self.service.get() else "Изменения строки сохранены в памяти.")
+        self.message("Изменения строки сохранены. Значения за пределами выбранного состава не менялись.")
 
     def add_attribute(self):
         try:
@@ -266,11 +361,13 @@ class LinesWindow:
             return
         self.put(self.name, "")
         self.kind.set("Строка")
-        self.service.set(False)
         self.refresh(self.index(), field)
-        self.table.xview_moveto(1)
-        self.message(f"Добавлена колонка «{field}» в обоих документах. " +
-                     ("Для примера нажмите «Заполнить 12 и 15»." if field == PLACE else "Введите значение для строки."))
+        if field not in self.attrs:
+            self.message(f"«{field}» добавлен в пользовательский состав. Для {self.owner} выбран служебный.")
+        else:
+            self.table.xview_moveto(1)
+            hint = "Для примера нажмите «Заполнить 12 и 15»." if self.fill.instate(["!disabled"]) else ""
+            self.message(f"Добавлена колонка «{field}» в пользовательском составе. {hint}")
 
     def fill_places(self):
         try:
@@ -279,9 +376,8 @@ class LinesWindow:
             self.message(str(e), True)
             return
         self.document.current(0)
-        self.service.set(False)
         self.refresh(field=PLACE)
-        self.message("В Н1 первая строка получила место 12, вторая — 15. Попробуйте перейти к версии 2.")
+        self.message("У Н1 места 12 и 15. В «Составах и владельцах» исключите поле, затем попробуйте перейти к версии 2.")
 
     def add_line(self):
         dialog = NewLine(self.root, title=f"Добавить строку в {self.owner}")
@@ -315,11 +411,10 @@ class LinesWindow:
         self.model.close()
         self.model = DocumentLines()
         self.document.current(0)
-        self.service.set(False)
         self.kind.current(0)
         self.put(self.name, PLACE)
         self.refresh()
-        self.message("Восстановлены исходные документы без пользовательских колонок.")
+        self.message("Восстановлены исходные документы, составы и назначения.")
 
     def close(self):
         self.model.close()
