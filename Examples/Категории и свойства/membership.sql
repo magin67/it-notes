@@ -26,7 +26,7 @@ facts AS (
             ORDER BY r.since DESC LIMIT 1) AS city,
            CASE WHEN p.birth > :day THEN 0 ELSE today.band_id = 'junior' END AS junior,
            CASE WHEN p.birth > :start THEN 0 ELSE initial.band_id = 'junior' END AS junior_at_start,
-           f.person IS NOT NULL AS listed, f.until_day
+           f.person IS NOT NULL AS listed, f.until_day, today.band_id
     FROM person p
     JOIN groups_on_date today ON today.id = p.id AND today.d = :day
     JOIN groups_on_date initial ON initial.id = p.id AND initial.d = :start

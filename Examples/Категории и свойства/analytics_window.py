@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import font, ttk
 
 from analytics import Delivery, ALL, START, source
+from classification import AGE, DAYS, LIST, Classification
 from demo_ui import configure
 from positions import Ledger, FIRST, NEXT, label, number, ref
 from universe import (ANY, COPIES, DEFAULT_POLICY, LOT, METHOD, NORM, NO_PRIORITY,
@@ -502,6 +503,129 @@ class UniverseTab:
         notice(self.status, f"{text[action]} с {display(self.day)}     ·     {store}     ·     {method}")
 
 
+class ClassificationTab:
+    def __init__(self, book, bold):
+        frame = ttk.Frame(book, padding=(14, 8))
+        book.add(frame, text="  12. Классификация  ")
+        top = bar(frame)
+        ttk.Label(top, text="На дату", style="Strong.TLabel").pack(side="left")
+        self.date = combo(top, list(map(display, DAYS)), 11, self.refresh)
+        ttk.Label(top, text="Группа").pack(side="left")
+        self.source = combo(top, [AGE, LIST], 13, self.refresh)
+        ttk.Label(top, text="Услуга").pack(side="left")
+        self.model = Classification()
+        self.service = combo(top, self.model.services(), 5, self.refresh)
+        ttk.Button(top, text="Сбросить опыт", command=self.reset).pack(side="right")
+
+        self.rates = ttk.Label(frame, style="Strong.TLabel")
+        self.rates.pack(anchor="w", pady=3)
+        self.people = table(frame, [
+            ("Гость", "Ф1"), ("Лет", "14"), (AGE, "Старшая"), (LIST, "Младшая, Старшая"),
+            ("Скидка", "20 %"), ("Основание", "Нет правила скидки"),
+        ], 4, bold)
+        self.people.tag_configure("problem", foreground="#932f19", background="#fff1e5")
+        edit = bar(frame)
+        ttk.Label(edit, text="Черновик списка").pack(side="left")
+        self.person = combo(edit, [r["id"] for r in self.model.team.report(DAYS[0])], 5, self.pick)
+        self.names = self.model.bands()
+        self.flags = {}
+        for key, name in self.names.items():
+            flag = tk.BooleanVar(master=frame)
+            self.flags[key] = flag
+            ttk.Checkbutton(edit, text=name, variable=flag).pack(side="left", padx=(0, 10))
+        ttk.Button(edit, text="Записать в список", style="Go.TButton", command=self.assign).pack(side="left")
+        self.hint = ttk.Label(frame, style="Hint.TLabel")
+        self.hint.pack(anchor="w", pady=(1, 6))
+
+        ttk.Separator(frame).pack(fill="x", pady=6)
+        ttk.Label(frame, text="Банки    ·    Что останется, если стереть код?",
+                  style="Strong.TLabel").pack(anchor="w", pady=4)
+        self.orgs = table(frame, [
+            ("Организация", "О1"), ("Код", "Б1234567"), ("По карточке", "нет"),
+            ("По коду", "нет"), ("Проверка", "Не заполнен код"),
+        ], 3, bold)
+        bank = bar(frame)
+        ttk.Label(bank, text="Организация").pack(side="left")
+        self.org = combo(bank, [r["id"] for r in self.model.banks()], 5, self.pick_bank)
+        ttk.Label(bank, text="Код").pack(side="left")
+        self.code = ttk.Entry(bank, width=9)
+        self.code.pack(side="left", padx=8)
+        self.code.bind("<Return>", lambda _: self.save_bank())
+        ttk.Button(bank, text="Записать карточку", style="Go.TButton", command=self.save_bank).pack(side="left")
+        ttk.Button(bank, text="Убрать из списка", command=lambda: self.save_bank(True)).pack(
+            side="left", padx=8)
+        self.bank_info = ttk.Label(frame, style="Hint.TLabel")
+        self.bank_info.pack(anchor="w", pady=3)
+        self.defaults()
+
+    def defaults(self):
+        self.date.current(1)
+        self.source.set(LIST)
+        self.service.set("У2")
+        self.person.set("Ф2")
+        self.org.set("О2")
+        self.refresh()
+        self.refresh_banks()
+
+    def reset(self):
+        self.model.close()
+        self.model = Classification()
+        self.defaults()
+
+    def refresh(self):
+        day = DAYS[self.date.current()]
+        service = self.service.get()
+        rules = [f"{r['rule']}   {r['label']} — {r['pct']} %" for r in self.model.rules(service)]
+        self.rates.configure(text=f"{service}   ·   Скидка     /     " + "       ".join(rules))
+        self.rows = self.model.report(day, self.source.get(), service)
+        self.people.delete(*self.people.get_children())
+        for i, row in enumerate(self.rows):
+            age = row.years if row.years is not None else "?"
+            draft = ", ".join(self.names[k] for k in row.draft)
+            reason = row.problem or f"{row.rule}   ·   {self.names[row.band]}"
+            self.people.insert("", "end", values=(row.person, age, self.names.get(row.by_age, "—"),
+                               draft or "—", row.discount, reason),
+                               tags=("problem",) if row.problem else (("odd",) if i % 2 else ()))
+        self.pick()
+        errors = [r.person for r in self.rows if len(r.draft) != 1]
+        if self.source.get() == LIST and errors:
+            self.hint.configure(text="Нужна ровно одна группа. Проверьте черновик для " +
+                                ", ".join(errors) + ".")
+        else:
+            self.hint.configure(text="Список действует весь заезд. Возраст вычисляется на выбранную дату.")
+
+    def pick(self):
+        row = next(r for r in self.rows if r.person == self.person.get())
+        for key, flag in self.flags.items():
+            flag.set(key in row.draft)
+
+    def assign(self):
+        self.model.assign(self.person.get(), [k for k, flag in self.flags.items() if flag.get()])
+        self.refresh()
+
+    def refresh_banks(self):
+        self.cards = self.model.banks()
+        self.orgs.delete(*self.orgs.get_children())
+        for i, r in enumerate(self.cards):
+            self.orgs.insert("", "end", values=(r["id"], r["code"] or "—",
+                             "да" if r["listed"] else "нет", "да" if r["by_code"] else "нет",
+                             "Не заполнен код" if r["missing"] else "—"),
+                             tags=("empty",) if r["missing"] else (("odd",) if i % 2 else ()))
+        self.pick_bank()
+
+    def pick_bank(self):
+        self.code.delete(0, "end")
+        self.code.insert(0, self.cards[self.org.current()]["code"] or "")
+        notice(self.bank_info, "Пустой код сохраняет карточку банка. «Убрать из списка» удаляет карточку вместе с кодом.")
+
+    def save_bank(self, remove=False):
+        if remove:
+            self.model.remove_bank(self.org.get())
+        else:
+            self.model.set_bank(self.org.get(), self.code.get())
+        self.refresh_banks()
+
+
 class AnalyticsWindow:
     def __init__(self, root):
         self.root = root
@@ -518,12 +642,14 @@ class AnalyticsWindow:
         self.delivery = AddressTab(self.book, bold)
         self.ledger = PositionTab(self.book, bold)
         self.universe = UniverseTab(self.book, bold)
+        self.classification = ClassificationTab(self.book, bold)
         root.protocol("WM_DELETE_WINDOW", self.close)
 
     def close(self):
         self.delivery.model.close()
         self.ledger.model.close()
         self.universe.model.close()
+        self.classification.model.close()
         self.root.destroy()
 
 
@@ -531,12 +657,16 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="Аналитика и счета")
-    parser.add_argument("--universe", action="store_true", help="сразу открыть опыт 11")
+    start = parser.add_mutually_exclusive_group()
+    start.add_argument("--universe", action="store_true", help="сразу открыть опыт 11")
+    start.add_argument("--classification", action="store_true", help="сразу открыть опыт 12")
     options = parser.parse_args()
     root = tk.Tk()
     app = AnalyticsWindow(root)
     if options.universe:
         app.book.select(2)
+    elif options.classification:
+        app.book.select(3)
     root.update_idletasks()
     root.minsize(root.winfo_reqwidth(), root.winfo_reqheight())
     root.mainloop()
