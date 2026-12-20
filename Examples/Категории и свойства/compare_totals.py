@@ -13,7 +13,7 @@ from time import perf_counter_ns
 from totals import METHODS, Totals
 
 DAYS, PER_DAY, REQUESTS = 3600, 12, 120
-STEP, EDITS, RUNS = 30, 240, 6
+STEP, EDITS, RUNS = 30, 240, len(METHODS)
 CASES = {"early": "Дни 1–90", "mixed": "Дни 1–3599", "recent": "Дни 3510–3599"}
 
 

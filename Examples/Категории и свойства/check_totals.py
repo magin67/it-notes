@@ -6,7 +6,7 @@ import random
 import unittest
 
 from compare_totals import compare, workload
-from totals import DAILY, EXACT, INTERVAL, LOG, METHODS, PERIOD, PULSE, Totals, debt
+from totals import DAILY, EXACT, INTERVAL, LOG, METHODS, PERIOD, PULSE, TREE, Totals, debt
 
 
 class TotalsTests(unittest.TestCase):
@@ -96,7 +96,7 @@ class TotalsTests(unittest.TestCase):
 
     def test_number_of_summary_changes(self):
         for method, expected in [(LOG, 0), (DAILY, 9), (EXACT, 2), (PERIOD, 1),
-                                 (INTERVAL, 2), (PULSE, 3)]:
+                                 (TREE, 2), (INTERVAL, 2), (PULSE, 3)]:
             with closing(Totals(method, (0, 5, 10), [])) as m:
                 before = m.db.total_changes
                 m.post([(2, 10)])
@@ -104,6 +104,45 @@ class TotalsTests(unittest.TestCase):
                 self.assertEqual(m.balance(10), 10)
                 m.post([(2, -10)])
                 self.assert_history(m, [0] * 11)
+
+    def test_hierarchy_uses_flows_without_opening(self):
+        edges = (0, 5, 10, 20, 25)
+        entries = [(5, 50), (10, 20), (20, -10), (25, 40)]
+        with closing(Totals(TREE, edges, entries, 1000)) as m:
+            m.post([(7, -30)])
+            rows, tail = m.blocks(22)
+            self.assertEqual(rows, [(1, 0, 5, 50, False), (2, 0, 10, 40, True),
+                                    (3, 10, 20, -10, True), (4, 0, 25, 70, False)])
+            self.assertEqual(tail, 0)
+            self.assertEqual(m.balance(22), 1030)
+            self.assertEqual(m.turnover(10, 25), 30)
+            m.post([(15, 5)])
+            self.assertEqual(m.blocks(15)[1], 5)
+            self.assertEqual(m.balance(15), 1045)
+            self.assertEqual(m.turnover(7, 15), 25)
+            self.assertEqual(m.balance(25), 1075)
+
+    def test_hierarchy_paths(self):
+        # В том числе границы до и после степеней двойки и укороченный последний интервал.
+        for n in (1, 2, 3, 7, 8, 9, 15, 16, 17, 120, 121):
+            edges = tuple(range(0, 3 * n, 3)) + (3 * n - 1,)
+            with self.subTest(n=n), closing(Totals(TREE, edges, [])) as m:
+                for j in range(1, n + 1):
+                    before = m.db.total_changes
+                    m.post([(edges[j], 1)])
+                    touched = m.db.total_changes - before - 1
+                    self.assertLessEqual(touched, n.bit_length())
+                    self.assertGreater(touched, 0)
+                for k, day in enumerate(edges):
+                    blocks, tail = m.blocks(day)
+                    self.assertEqual(tail, 0)
+                    self.assertEqual(len(blocks), n)
+                    used = [(lo, hi) for _, lo, hi, _, active in blocks if active]
+                    self.assertEqual(len(used), k.bit_count())
+                    self.assertEqual([d for lo, hi in used for d in range(lo + 1, hi + 1)],
+                                     list(range(1, day + 1)))
+                    self.assertEqual(m.balance(day), k)
+                self.assertEqual(m.db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
 
     def test_benchmark(self):
         # Один короткий прогон. Время зависит от машины, проверяем состав и ответы.

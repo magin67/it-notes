@@ -14,7 +14,7 @@ import compare_totals as bench
 from demo_ui import configure
 from positions import Ledger, FIRST, NEXT, label, number, ref
 from temporal import AS_OF, STOCK_DAYS, Temporal
-from totals import debt
+from totals import TREE, debt
 from transfer import AUGUST, DOCS, JULY, JUNE, PAYMENT, Transfer
 from universe import (ANY, COPIES, DEFAULT_POLICY, LOT, METHOD, NORM, NO_PRIORITY,
                       ORDER, PRODUCTS, STORE, WEIGHTS, Policy, Universe)
@@ -878,6 +878,8 @@ class TotalsTab:
         frame = ttk.Frame(book, padding=(14, 8))
         book.add(frame, text="  15. Итоги  ")
         self.model = debt()
+        self.tree = debt(TREE)
+        self.hierarchy = tk.BooleanVar(master=frame)
         edit = bar(frame)
         ttk.Label(edit, text="Долг РиК", style="Strong.TLabel").pack(side="left", padx=(0, 12))
         self.early = ttk.Button(edit, text="7-е · −30", command=lambda: self.post(7, -30))
@@ -885,6 +887,8 @@ class TotalsTab:
         self.recalc = ttk.Button(edit, command=self.settle)
         for button in (self.early, self.extra, self.recalc):
             button.pack(side="left", padx=(0, 8))
+        ttk.Checkbutton(edit, text="Иерархия", variable=self.hierarchy,
+                        command=self.refresh).pack(side="left")
         ttk.Button(edit, text="Сбросить опыт", command=self.reset).pack(side="right")
         self.rows = table(frame, [
             ("Граница", "25-е"), ("Оборот", ""), ("Хранимый итог", ""),
@@ -892,7 +896,7 @@ class TotalsTab:
         ], 4, bold)
         read = bar(frame)
         ttk.Label(read, text="На дату").pack(side="left")
-        self.day = combo(read, [f"{i}-е" for i in range(1, 26)], 6, self.show_balance)
+        self.day = combo(read, [f"{i}-е" for i in range(1, 26)], 6, self.refresh)
         self.day.current(7)
         self.answer = ttk.Label(read, style="Strong.TLabel")
         self.answer.pack(side="left")
@@ -907,8 +911,8 @@ class TotalsTab:
         self.size = combo(controls, [12, bench.EDITS, 2400], 6, self.clear)
         self.size.current(1)
         ttk.Label(controls, text="Шаг, дней").pack(side="left")
-        self.step = combo(controls, [7, bench.STEP, 90], 5, self.clear)
-        self.step.current(1)
+        self.step = combo(controls, [1, 7, bench.STEP, 90], 5, self.clear)
+        self.step.current(2)
         self.measure = ttk.Button(controls, text="Сравнить", command=self.start, style="Go.TButton")
         self.measure.pack(side="right")
         self.status = ttk.Label(frame, style="Hint.TLabel")
@@ -916,11 +920,12 @@ class TotalsTab:
         self.timings = table(frame, [
             ("Способ", "Остатки на границах"), ("Запись, мкс", ""), ("На дату, мкс", ""),
             ("За 90 дней, мкс", ""), ("Правок итогов", ""),
-        ], 6, bold)
+        ], len(bench.METHODS), bold)
         self.clear()
 
     def post(self, day, amount):
         self.model.post([(day, amount)])
+        self.tree.post([(day, amount)])
         (self.early if day == 7 else self.extra).configure(state="disabled")
         self.refresh()
 
@@ -930,7 +935,10 @@ class TotalsTab:
 
     def reset(self):
         self.model.close()
+        self.tree.close()
         self.model = debt()
+        self.tree = debt(TREE)
+        self.hierarchy.set(False)
         self.early.configure(state="normal")
         self.extra.configure(state="normal")
         self.day.current(7)
@@ -938,6 +946,27 @@ class TotalsTab:
 
     def refresh(self):
         self.rows.delete(*self.rows.get_children())
+        day = self.day.current() + 1
+        if self.hierarchy.get():
+            self.recalc.configure(text="Пересчитать итог", state="disabled")
+            headings = ("№", "С дня", "По день", "Интервалов", "Оборот", "В расчёт")
+            for column, title in zip(self.rows["columns"], headings):
+                self.rows.heading(column, text=title)
+            rows, tail = self.tree.blocks(day)
+            parts = []
+            for j, left, right, value, used in rows:
+                self.rows.insert("", "end", values=(j, left + 1, right, j & -j, value,
+                                                     value if used else "—"),
+                                 tags=("total",) if used else ())
+                if used:
+                    parts.append(f"{value:+}")
+            terms = " ".join(parts) or "0"
+            self.answer.configure(text=f"Блоки   {terms}       Журнал   {tail:+}       "
+                                  f"Остаток   {self.tree.balance(day)}")
+            return
+
+        for column in self.rows["columns"]:
+            self.rows.heading(column, text=column)
         data = self.model.trace()
         for day, flow, base, impulse, shift, result in data:
             self.rows.insert("", "end", values=(f"{day}-е", flow, base, impulse, shift, result),
@@ -964,7 +993,7 @@ class TotalsTab:
         self.clear()
         for widget in (self.case, self.size, self.step, self.measure):
             widget.configure(state="disabled")
-        notice(self.status, "Сравниваем шесть способов на копиях журнала. Проверяем каждый ответ…")
+        notice(self.status, "Сравниваем семь способов на копиях журнала. Проверяем каждый ответ…")
         # Рабочий поток создаёт собственные соединения SQLite и не обращается к Tk.
         replies = Queue()
 
@@ -1029,6 +1058,7 @@ class AnalyticsWindow:
         self.temporal.model.close()
         self.transfer.model.close()
         self.totals.model.close()
+        self.totals.tree.close()
         self.root.destroy()
 
 
