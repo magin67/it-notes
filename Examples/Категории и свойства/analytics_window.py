@@ -459,8 +459,15 @@ class AnalyticsWindow:
 
 
 if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Аналитика и счета")
+    parser.add_argument("--universe", action="store_true", help="сразу открыть опыт 11")
+    options = parser.parse_args()
     root = tk.Tk()
     app = AnalyticsWindow(root)
+    if options.universe:
+        app.book.select(2)
     root.update_idletasks()
     root.minsize(root.winfo_reqwidth(), root.winfo_reqheight())
     root.mainloop()
