@@ -59,6 +59,7 @@ class Window:
         top = tk.Frame(self.root, bg=page)
         top.grid(row=0, column=0, sticky="ew", padx=17, pady=12)
         ttk.Label(top, text="Состав команды", style="Title.TLabel").pack(side="left")
+        ttk.Button(top, text="Табличные части", command=self.open_lines).pack(side="right")
         ttk.Button(top, text="Контрагенты", command=self.open_parties).pack(side="right", padx=(12, 0))
         tk.Label(top, text=f"Начало турнира   {display(START)}     /     Изменения только в памяти",
                  bg=page, fg=muted, font=text).pack(side="right")
@@ -223,6 +224,13 @@ class Window:
         self.filters.current(list(FILTERS).index("junior"))
         self.refresh()
 
+    def open_lines(self):
+        from document_lines_window import LinesWindow
+        if not hasattr(self, "lines") or not self.lines.root.winfo_exists():
+            self.lines = LinesWindow(tk.Toplevel(self.root))
+        self.lines.root.deiconify()
+        self.lines.root.lift()
+
     def open_parties(self):
         from counterparties_window import PartyWindow
         if not hasattr(self, "parties") or not self.parties.root.winfo_exists():
@@ -231,6 +239,9 @@ class Window:
         self.parties.root.lift()
 
     def close(self):
+        for window in (getattr(self, "lines", None), getattr(self, "parties", None)):
+            if window and window.root.winfo_exists():
+                window.close()
         self.team.close()
         self.root.destroy()
 
