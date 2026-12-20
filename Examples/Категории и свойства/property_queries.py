@@ -8,6 +8,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
+import json
 import sqlite3
 
 from analytics import Delivery, day_iso
@@ -22,7 +23,7 @@ RULES, SETTINGS = "Указания", "Без владельца"
 OWNER, STORE, BRANCH, METHOD = "Владелец", "Склад", "Филиал", "Способ"
 DEBT, STOCK, ACTIVE, CHANGE = "Долг", "Остаток", "Актуальность", "Изменение"
 CITY, AGE, HOME, ADDRESS = "Город", "Возраст", "Город проживания", "Адрес доставки"
-OK, MISSING = "Задано", "Нет данных"
+OK, MISSING, OUTSIDE = "Задано", "Нет данных", "Неприменимо"
 OPS = ("=", "<>", "<", "<=", ">", ">=")
 EMPTY, FILLED, STATUS = "Нет значения", "Есть значение", "Состояние"
 
@@ -75,6 +76,15 @@ class Query:
     context: tuple = ()         # Пары (измерение, значение). Пропущенное измерение раскрывается.
     start: str | None = None    # Обе даты периода включены.
     group_by: tuple | None = None  # () — один итог, None — без группировки.
+    row_dims: tuple | None = None  # Измерения строки сверх владельца. () — только владелец.
+    common_only: bool | None = None  # True — пересечение допустимых ключей, False — объединение.
+
+
+@dataclass(frozen=True)
+class Part:
+    """Строки одного свойства при неполном контексте. Владелец известен из основной строки."""
+    columns: tuple
+    rows: tuple
 
 
 @dataclass(frozen=True)
@@ -83,6 +93,8 @@ class Report:
     rows: tuple
     sql: str
     params: dict
+    parts: tuple
+    totals: dict
 
     def one(self):
         if len(self.rows) != 1:
@@ -231,6 +243,12 @@ def quoted(name):
     return '"' + name.replace('"', '""') + '"'
 
 
+def common_dimensions(layouts, context):
+    """Только свободные измерения, по которым определено каждое свойство."""
+    return tuple(k for k in layouts[0] if context.get(k, ANY) == ANY
+                 and all(k in layout for layout in layouts[1:])) if layouts else ()
+
+
 def check_query(q, dimensions):
     if q.category not in CATALOG or not q.fields or len(set(q.fields)) != len(q.fields):
         raise ValueError("Укажите владельца и неповторяющиеся свойства")
@@ -266,13 +284,22 @@ def check_query(q, dimensions):
         raise ValueError("Укажите значение измерения или *")
     if set(context) - set(keys) or any(f not in requested + (OWNER,) + keys for f in needed):
         raise ValueError("В контексте этого обращения нет такого измерения")
-    for layout in layouts:
-        for key in keys:
-            if key not in layout and context.get(key, ANY) == ANY:
-                raise ValueError(f"Уточните «{key}», иначе значения в отчёте повторятся")
+    common = common_dimensions(layouts, context)
+    row_dims = common if q.row_dims is None else q.row_dims
+    if len(set(row_dims)) != len(row_dims) or set(row_dims) - set(common):
+        raise ValueError("В строке допустимы только общие незаданные измерения")
+    fixed = tuple(k for k in keys if context.get(k, ANY) != ANY)
+    parts = {}
+    for field, layout in zip(requested, layouts):
+        extra = tuple(k for k in layout if k not in row_dims and k not in fixed)
+        if extra:
+            parts[field] = extra
     for field, op, rhs in q.where:
         if field not in spec:
             raise ValueError("Условия на владельца и аналитику задаются в контексте")
+        for name in (field, rhs.name) if isinstance(rhs, Column) else (field,):
+            if name in parts:
+                raise ValueError(f"«{name}» — таблица. Для отбора уточните «{parts[name][0]}»")
         if op in (EMPTY, FILLED):
             if rhs is not None:
                 raise ValueError("Для проверки заполнения не нужно значение")
@@ -287,13 +314,43 @@ def check_query(q, dimensions):
         elif not (type(rhs) is int if spec[field].numeric else isinstance(rhs, str)):
             raise ValueError(f"Проверьте тип значения поля «{field}»")
     if q.group_by is not None:
+        if parts:
+            raise ValueError("Перед группировкой разверните или исключите табличные части")
         if len(set(q.group_by)) != len(q.group_by) or set(q.fields) & set(q.group_by):
             raise ValueError("Проверьте поля группировки")
         if set(q.group_by) - {OWNER, CITY, *keys}:
             raise ValueError("Группировать можно по владельцу, городу и измерениям")
         if any(not spec[f].additive for f in q.fields):
             raise ValueError("Суммировать можно только накопительные ресурсы")
-    return requested, keys, context
+    return requested, (OWNER, *row_dims), fixed, parts
+
+
+def names(columns):
+    return ", ".join(map(quoted, columns))
+
+
+def unpack(row, parts):
+    """JSON нужен только для передачи нескольких строк из SQLite в одно поле."""
+    if not parts:
+        return row
+    result = dict(row)
+    for field, dims in parts.items():
+        columns = (*dims, field)
+        keys = (*columns, state(field))
+        rows = tuple(dict(zip(keys, entry, strict=True)) for entry in json.loads(row[field]))
+        result[field] = Part(columns, rows)
+    return result
+
+
+def detail_totals(q, rows, parts):
+    """В итог входят применимые значения верхнего уровня по одному на ключ."""
+    totals = {}
+    if q.group_by is None:
+        for f in q.fields:
+            if f not in parts and CATALOG[q.category][f].additive:
+                values = [r[f] for r in rows if r[state(f)] != OUTSIDE]
+                totals[f] = sum(values) if values and None not in values else None
+    return totals
 
 
 class QueryBook:
@@ -402,42 +459,65 @@ class QueryBook:
             return "SELECT " + ", ".join(["NULL"] * (len(keys) + 2 * len(fields))) + " WHERE 0"
         return "VALUES " + ", ".join(records)
 
-    def query(self, q):
-        """Строим параметризованные отношения с одинаковой формой ответа.
-        Ключи задают область применимости, NULL в значении сохраняет строку.
+    def _slice_sql(self, q, requested, keys, fixed, parts):
+        """Сначала получаем не более одной строки на ключ от каждого источника.
+        Иначе две независимые табличные части дадут произведение строк.
         """
-        requested, dims_used, context = check_query(q, self.dimensions)
-        keys = (OWNER, *dims_used)
         sources = {}
         for f in requested:
             source = CATALOG[q.category][f].source
             layout = self.dimensions(q.category, f, q.day)
             sources.setdefault((source, layout), []).append(f)
 
-        ctes, params = [], {}
-        relation, joined = "", set()
-        for i, ((source, layout), fields) in enumerate(sources.items()):
-            alias = f"s{i}"
-            cols = (OWNER, *layout, *fields, *map(state, fields))
-            body = self._relation(q, source, fields, (OWNER, *layout), alias, params)
-            ctes.append(f"{alias}(" + ", ".join(map(quoted, cols)) + f") AS ({body})")
-            # Нужна область, где допустимы все запрошенные свойства.
-            if relation:
-                common = ", ".join(quoted(k) for k in (OWNER, *layout) if k in joined)
-                relation += f" JOIN {alias} USING ({common})"
-            else:
-                relation = alias
-            joined.update((OWNER, *layout))
-        scope = []
+        ctes, params = [], {k: v for k, v in q.context if k in fixed}
         if q.owner != ANY:
             params["owner"] = q.owner
-            scope.append('"Владелец" IS :owner')
-        for k, v in context.items():
-            if v != ANY:
-                params[k] = v
-                scope.append(quoted(k) + " = :" + k)
-        body = f"SELECT * FROM {relation}" + (" WHERE " + " AND ".join(scope) if scope else "")
+        columns = ["k." + quoted(k) for k in keys]
+        columns.extend(f":{k} AS {quoted(k)}" for k in fixed)
+        domains, joins = [], []
+        for i, ((source, layout), fields) in enumerate(sources.items()):
+            raw, alias = f"s{i}", f"r{i}"
+            cols = (OWNER, *layout, *fields, *map(state, fields))
+            body = self._relation(q, source, fields, (OWNER, *layout), raw, params)
+            ctes.append(f"{raw}({names(cols)}) AS ({body})")
+
+            scope = [f"{quoted(k)} = :{k}" for k in fixed if k in layout]
+            if q.owner != ANY:
+                scope.append('"Владелец" IS :owner')
+            selected = f"SELECT * FROM {raw}"
+            if scope:
+                selected += " WHERE " + " AND ".join(scope)
+            # У всех полей источника одинаковый состав аналитики.
+            extra = parts.get(fields[0])
+            if extra:
+                selected += " ORDER BY " + names(keys + extra)
+                arrays = [f"json_group_array(json_array({names((*extra, f, state(f)))}))"
+                          f" AS {quoted(f)}" for f in fields]
+                selected = (f"SELECT {names(keys)}, {', '.join(arrays)} FROM ({selected}) "
+                            f"GROUP BY {names(keys)}")
+            ctes.append(f"{alias} AS ({selected})")
+            domains.append(f"SELECT {names(keys)} FROM {alias}")
+            match = " AND ".join(f"k.{quoted(k)} IS {alias}.{quoted(k)}" for k in keys)
+            joins.append(f"LEFT JOIN {alias} ON {match}")
+            for f in fields:
+                value = f"{alias}.{quoted(f)}"
+                if extra:
+                    columns.append(f"coalesce({value}, '[]') AS {quoted(f)}")
+                else:
+                    status = quoted(state(f))
+                    columns.extend((value, f"coalesce({alias}.{status}, '{OUTSIDE}') AS {status}"))
+
+        # Прежние плоские запросы по умолчанию используют общую область.
+        common_only = q.common_only if q.common_only is not None else not parts
+        combine = " INTERSECT " if common_only else " UNION "
+        ctes.append("domain AS (" + combine.join(domains) + ")")
+        body = f"SELECT {', '.join(columns)} FROM domain k " + " ".join(joins)
         ctes.append(f"{quoted(q.category)} AS ({body})")
+        return ctes, params
+
+    def query(self, q):
+        requested, keys, fixed, parts = check_query(q, self.dimensions)
+        ctes, params = self._slice_sql(q, requested, keys, fixed, parts)
         where = []
         for i, (field, op, rhs) in enumerate(q.where):
             if op == STATUS:
@@ -447,7 +527,7 @@ class QueryBook:
             if op in (EMPTY, FILLED):
                 expr = "IS NULL" if op == EMPTY else "IS NOT NULL"
                 if op == EMPTY:
-                    where.append(quoted(state(field)) + " <> 'Коллизия'")
+                    where.append(quoted(state(field)) + f" NOT IN ('Коллизия', '{OUTSIDE}')")
             elif isinstance(rhs, Column):
                 expr = op + " " + quoted(rhs.name)
             else:
@@ -456,8 +536,9 @@ class QueryBook:
             where.append(quoted(field) + " " + expr)
 
         if q.group_by is None:
-            cols = keys + q.fields
-            selection = [quoted(c) for c in cols + tuple(map(state, q.fields))]
+            cols = keys + fixed + q.fields
+            selection = [quoted(c) for c in cols]
+            selection.extend(quoted(state(f)) for f in q.fields if f not in parts)
             order = keys
         else:
             cols = q.group_by + q.fields + ("Строк",)
@@ -465,7 +546,8 @@ class QueryBook:
             for f in q.fields:
                 name = quoted(f)
                 # Не выдаём частичную сумму за полный ответ.
-                selection.append(f"CASE WHEN count({name})=count(*) THEN sum({name}) END AS {name}")
+                applicable = f"count(CASE WHEN {quoted(state(f))} <> '{OUTSIDE}' THEN 1 END)"
+                selection.append(f"CASE WHEN count({name})={applicable} THEN sum({name}) END AS {name}")
             selection.append('count(*) AS "Строк"')
             order = q.group_by
         sql = "SELECT " + ", ".join(selection) + "\nFROM " + quoted(q.category)
@@ -478,16 +560,22 @@ class QueryBook:
             sql += "\nORDER BY " + sort
 
         statement = "WITH " + ",\n".join(ctes) + "\n" + sql
-        rows = tuple(self.db.execute(statement, params))
-        return Report(cols, rows, sql, {k: v for k, v in params.items() if k.startswith("p")})
+        rows = tuple(unpack(row, parts) for row in self.db.execute(statement, params))
+        return Report(cols, rows, sql, {k: v for k, v in params.items() if k.startswith("p")},
+                      tuple(parts), detail_totals(q, rows, parts))
 
 
 def render(row, field):
+    if isinstance(row[field], Part):
+        part = row[field]
+        return " · ".join(" / ".join(render(r, c) for c in part.columns)
+                          for r in part.rows) or "—"
     if row[field] is not None:
         return str(row[field])
     if field == OWNER:
         return "Без владельца"
-    return row[state(field)] if state(field) in row.keys() else "Нет данных"
+    status = row[state(field)] if state(field) in row.keys() else MISSING
+    return "—" if status == OUTSIDE else status
 
 
 if __name__ == "__main__":
@@ -505,9 +593,12 @@ if __name__ == "__main__":
             Query(ORGS, ANY, "2026-07-01", (ADDRESS,)),
             Query(PRODUCTS, ANY, "2026-07-01", (STOCK, NORM),
                   where=((STOCK, "<", Column(NORM)),)),
+            Query(PRODUCTS, "Т1", "2026-07-01", (STOCK, LOT), row_dims=(STORE,)),
             Query(RULES, ANY, "2026-07-01", (ACTIVE,), where=((ACTIVE, "=", 1),)),
         ):
             result = book.query(query)
             print(query.category, "·", *result.columns)
             for row in result.rows:
                 print(*(render(row, f) for f in result.columns))
+            for field, total in result.totals.items():
+                print("Итого", field, total if total is not None else "—")

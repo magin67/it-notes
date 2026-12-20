@@ -11,7 +11,7 @@ from property_queries import (
     ACTIVE, ADDRESS, AGE, ANY, BRANCH, CHANGE, CITY, COPIES, Column, DEBT,
     EMPTY, FILLED, FIRST, HOME, LAST, LOG, LOT, METHOD, NORM, ORGS, OWNER,
     PARTNERS, PEOPLE, PRODUCTS, Query, QueryBook, RULES, SETTINGS, STATUS,
-    STOCK, STORE, render, state,
+    OUTSIDE, STOCK, STORE, render, state,
 )
 from totals import debt
 from universe import ORDER, Policy
@@ -182,6 +182,122 @@ class QueryTests(unittest.TestCase):
         self.assertEqual(values(self.ask(replace(q, context=((METHOD, "Доставка"),)))), [(50, 3)])
         with self.assertRaisesRegex(ValueError, "Способ"):
             self.ask(replace(q, context=((METHOD, ANY),)))
+
+    def test_stock_once_per_store_and_all_methods(self):
+        q = Query(PRODUCTS, "Т1", JULY, (STOCK, LOT))
+        sql = []
+        self.book.db.set_trace_callback(sql.append)
+        report = self.ask(q)
+        self.book.db.set_trace_callback(None)
+        self.assertEqual(len(sql), 1)
+        self.assertEqual(report.columns, (OWNER, STORE, STOCK, LOT))
+        self.assertEqual(report.parts, (LOT,))
+        self.assertEqual(report.totals, {STOCK: 50})
+        self.assertEqual([(r[STORE], render(r, STOCK), render(r, LOT)) for r in report.rows], [
+            ("Выставочный", "0", "Доставка / 30 · Самовывоз / 10"),
+            ("Новый", "6", "Доставка / 30 · Самовывоз / 10"),
+            ("Северный", "44", "Доставка / 50 · Самовывоз / Коллизия"),
+            ("Южный", "—", "Доставка / 30 · Самовывоз / 10")])
+        self.assertEqual(report.rows[-1][state(STOCK)], OUTSIDE)
+        self.assertEqual(report.rows[2][LOT].rows[1][state(LOT)], "Коллизия")
+        flat = sum(r[STOCK] for r in report.rows if r[STOCK] is not None for _ in r[LOT].rows)
+        self.assertEqual(flat, 100)
+        self.assertEqual(self.ask(replace(q, common_only=True)).rows, report.rows[:3])
+        self.assertEqual(self.ask(replace(q, context=((METHOD, ANY),))).rows, report.rows)
+        self.assertEqual(self.ask(replace(q, where=((STOCK, EMPTY, None),))).rows, ())
+        outside = self.ask(replace(q, where=((STOCK, STATUS, OUTSIDE),)))
+        self.assertEqual(outside.one()[STORE], "Южный")
+        self.assertIsNone(outside.totals[STOCK])
+
+    def test_independent_parts_and_absent_position(self):
+        q = Query(PRODUCTS, ANY, JULY, (STOCK, LOT), row_dims=())
+        report = self.ask(q)
+        self.assertEqual(report.parts, (STOCK, LOT))
+        self.assertEqual(report.totals, {})
+        first, second = report.rows
+        self.assertEqual(values(first[STOCK]), [("Выставочный", 0), ("Новый", 6), ("Северный", 44)])
+        self.assertEqual(first[LOT].columns, (STORE, METHOD, LOT))
+        flat = self.ask(Query(PRODUCTS, "Т1", JULY, (LOT,)))
+        self.assertEqual(values(first[LOT]), [row[1:] for row in values(flat)])
+        self.assertEqual(second[STOCK].rows, ())
+        self.assertEqual(len(second[LOT].rows), 8)
+        self.assertTrue(all(r[state(LOT)] == "Нет правила" for r in second[LOT].rows))
+        self.assertEqual(self.ask(replace(q, common_only=True)).one(), first)
+        other = self.ask(replace(q, fields=(LOT, STOCK)))
+        self.assertEqual(other.rows, report.rows)
+
+    def test_third_method_and_equal_balances(self):
+        q = Query(PRODUCTS, "Т1", JULY, (STOCK, LOT), row_dims=(STORE,))
+        # Два склада с остатком 6. SUM(DISTINCT Остаток) потеряет один из них.
+        self.book.register.post(STOCK, "Т1", "2026-06-22", 6, "Выставочный")
+        self.assertEqual(self.ask(q).totals[STOCK], 56)
+        with self.book.rules.db as db:
+            db.execute("INSERT INTO Способы VALUES (?)", ("Экспресс",))
+        self.book.register.settle("2026-06-25")
+        result = self.ask(q)
+        self.assertEqual(result.totals[STOCK], 56)
+        self.assertEqual(len(result.rows), 4)
+        self.assertTrue(all([c[METHOD] for c in r[LOT].rows] ==
+                            ["Доставка", "Самовывоз", "Экспресс"] for r in result.rows))
+        self.assertEqual(result.rows[0][LOT].rows[-1][LOT], 30)
+
+    def test_nested_filter_and_fixed_dimension(self):
+        q = Query(PRODUCTS, "Т1", JULY, (STOCK, NORM, LOT),
+                  where=((STOCK, "<", Column(NORM)),), common_only=False)
+        r = self.ask(q)
+        self.assertEqual([x[STORE] for x in r.rows], ["Новый", "Северный"])
+        self.assertEqual(r.totals, {STOCK: 50})
+        late = self.ask(replace(q, day="2026-07-15"))
+        self.assertEqual(late.one()[STORE], "Новый")
+        self.assertEqual(late.totals, {STOCK: 6})
+        delivery = self.ask(replace(q, where=(), context=((METHOD, "Доставка"),)))
+        self.assertEqual(delivery.parts, ())
+        self.assertEqual([x[LOT] for x in delivery.rows], [30, 30, 50, 30])
+        self.assertEqual(delivery.totals, {STOCK: 50})
+        for pred in ((LOT, ">", 5), (NORM, "<", Column(LOT)), (LOT, EMPTY, None)):
+            with self.assertRaisesRegex(ValueError, "Способ"):
+                self.ask(replace(q, where=(pred,)))
+        with self.assertRaisesRegex(ValueError, "группировкой"):
+            self.ask(replace(q, where=(), group_by=()))
+        for dims in ((STORE, METHOD), (STORE, STORE), (BRANCH,)):
+            with self.assertRaisesRegex(ValueError, "измерения"):
+                self.ask(replace(q, row_dims=dims))
+
+    def test_date_can_change_a_scalar_into_a_part(self):
+        q = Query(ORGS, ANY, JULY, (ADDRESS,), row_dims=())
+        june = self.ask(replace(q, day="2026-06-30"))
+        self.assertEqual(june.parts, ())
+        self.assertEqual(june.rows[0][ADDRESS], "А3")
+        july = self.ask(q)
+        self.assertEqual(values(july.rows[0][ADDRESS]), [("Север", "А2"), ("Центр", "А3")])
+        self.assertEqual(values(july.rows[1][ADDRESS]), [("Юг", None)])
+        fixed = self.ask(replace(q, context=((BRANCH, "Север"),)))
+        self.assertEqual(fixed.parts, ())
+        self.assertEqual(fixed.one()[ADDRESS], "А2")
+
+    def test_all_stock_days_and_layouts(self):
+        with closing(QueryBook(LOG)) as journal:
+            for book in (self.book, journal):
+                book.register.post(STOCK, "Т1", "2026-06-21", -4, "Новый")
+            for day in DAYS[19:]:
+                # Сверяем все формы ответа с двумя отдельными плоскими запросами.
+                def plain(field):
+                    r = journal.query(Query(PRODUCTS, ANY, day, (field,)))
+                    return {tuple(row[k] for k in r.columns[:-1]): (row[field], row[state(field)])
+                            for row in r.rows}
+                stock, lots = plain(STOCK), plain(LOT)
+                q = Query(PRODUCTS, ANY, day, (STOCK, LOT), common_only=False)
+                result = self.ask(q)
+                self.assertEqual(result.totals[STOCK], sum(v[0] for v in stock.values()))
+                self.assertEqual({(r[OWNER], r[STORE]): (r[STOCK], r[state(STOCK)])
+                                  for r in result.rows if r[state(STOCK)] != OUTSIDE}, stock)
+                self.assertEqual({(r[OWNER], r[STORE], c[METHOD]): (c[LOT], c[state(LOT)])
+                                  for r in result.rows for c in r[LOT].rows}, lots)
+                by_owner = self.ask(replace(q, row_dims=()))
+                self.assertEqual({(r[OWNER], c[STORE]): (c[STOCK], c[state(STOCK)])
+                                  for r in by_owner.rows for c in r[STOCK].rows}, stock)
+                self.assertEqual({(r[OWNER], c[STORE], c[METHOD]): (c[LOT], c[state(LOT)])
+                                  for r in by_owner.rows for c in r[LOT].rows}, lots)
 
     def test_validate_bindings_types_and_identifiers(self):
         q = Query(PARTNERS, ANY, JUNE, (DEBT,))
