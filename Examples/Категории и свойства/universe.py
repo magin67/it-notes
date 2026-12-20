@@ -111,7 +111,7 @@ def resolve(key, group, policy):
     # Даже нулевой вес не отменяет исключение. Сравниваем только оставшиеся правила.
     scores = tuple((r["Код"], policy.rank(r)) for r in maximal)
     best = max((rank for _, rank in scores), default=())
-    winners = tuple((code, r["Значение"]) for r, (code, rank) in zip(maximal, scores)
+    winners = tuple((r["Код"], r["Значение"]) for r, (_, rank) in zip(maximal, scores)
                     if rank == best)
     return Answer(owner or None, prop, warehouse or None, method or None,
                   tuple(r["Код"] for r in rules), scores, winners)
@@ -127,7 +127,7 @@ class Universe:
         self.db.close()
 
     def policies(self, day):
-        """Одна настройка на связь категории со свойством для всех её владельцев."""
+        """Настройка общая для всех значений категории, которой назначено свойство."""
         rows = self.db.execute("""
             SELECT Категория, Свойство, Режим, ВесСклада, ВесСпособа, Первый
             FROM СрокиВыбора WHERE Начало<=? AND (Конец IS NULL OR Конец>?)
@@ -214,8 +214,12 @@ class Universe:
             ORDER BY к.Владелец, к.Свойство, к.Склад, к.Способ, п.Код
         """, {"day": day, "owner": ANY if owner == ANY else owner_code(owner),
               "prop": prop, "warehouse": warehouse, "method": method})
-        return [resolve(key[:4], group, policies.get((key[4], key[1]), DEFAULT_POLICY))
-                for key, group in groupby(rows, lambda r: r[:5])]
+        answers = []
+        for key, group in groupby(rows, lambda r: r[:5]):
+            owner, prop, store, channel, category = key
+            policy = policies.get((category, prop), DEFAULT_POLICY)
+            answers.append(resolve((owner, prop, store, channel), group, policy))
+        return answers
 
     def one(self, day, owner, prop, warehouse=None, method=None):
         """Для одного ответа требуются все применимые конкретные значения."""

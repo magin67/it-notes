@@ -292,17 +292,16 @@ class UniverseTab:
         self.caption = ttk.Label(frame, style="Strong.TLabel")
         self.caption.pack(anchor="w", pady=4)
         self.policy_bar = ttk.Frame(frame)
-        ttk.Label(self.policy_bar, text="Выбор").pack(side="left")
-        self.mode = combo(self.policy_bar, [NO_PRIORITY, WEIGHTS, ORDER], 15, self.change_mode)
+        self.mode = combo(self.policy_bar, [NO_PRIORITY, WEIGHTS, ORDER], 14, self.change_mode)
         self.weights = []
         for label in ("Вес склада", "Вес способа"):
             ttk.Label(self.policy_bar, text=label).pack(side="left")
-            box = ttk.Spinbox(self.policy_bar, from_=0, to=999, width=4)
-            box.pack(side="left", padx=(5, 12))
+            box = ttk.Spinbox(self.policy_bar, from_=0, to=999, width=3)
+            box.pack(side="left", padx=(4, 8))
             box.bind("<Return>", lambda _: self.apply_policy())
             self.weights.append(box)
         ttk.Label(self.policy_bar, text="Первый").pack(side="left")
-        self.first = combo(self.policy_bar, [STORE, METHOD], 8, self.change_mode)
+        self.first = combo(self.policy_bar, [STORE, METHOD], 7, self.change_mode)
         self.apply_button = ttk.Button(self.policy_bar, text="Применить", command=self.apply_policy)
         self.apply_button.pack(side="right")
         self.answers = rule_table(frame, [
@@ -370,6 +369,10 @@ class UniverseTab:
             box.configure(values=choices if used else ["—"], state="readonly" if used else "disabled")
             box.current(0)
         self.show_policy()
+        # При появлении «Сравнения» Tk сохраняет ширину растянутых колонок.
+        # Вернём им исходную ширину, чтобы «Выбраны» оставалась видна и в узком окне.
+        for col in self.answers["columns"]:
+            self.answers.column(col, width=self.answers.column(col, "minwidth"))
         self.answers.delete(*self.answers.get_children())
         self.rules.delete(*self.rules.get_children())
         self.results = self.model.report(self.day, self.who, self.what)
@@ -398,14 +401,16 @@ class UniverseTab:
     def show_policy(self):
         if self.what != LOT:
             self.policy_bar.pack_forget()
-            self.answers.configure(height=5)
+            self.answers.configure(height=5, displaycolumns=(
+                "Склад", "Способ", "Ответ", "Подходят", "Выбраны"))
             self.caption.configure(text="Минимальный остаток, шт.     ·     Сравните Новый и Южный"
                                    if self.what == NORM else
                                    "Число копий накладной     ·     Общий параметр установки")
             return
-        self.answers.configure(height=4)
-        self.policy_bar.pack(before=self.answers.master, fill="x", pady=(0, 4))
-        self.current_policy = p = self.model.policies(self.day).get((PRODUCTS, LOT), DEFAULT_POLICY)
+        self.answers.configure(height=4, displaycolumns="#all")
+        self.policy_bar.pack(before=self.answers.master, fill="x", pady=(0, 2))
+        p = self.model.policies(self.day).get((PRODUCTS, LOT), DEFAULT_POLICY)
+        self.current_policy = p
         self.mode.set(p.mode)
         self.first.set(p.first)
         for box, weight in zip(self.weights, (p.store_weight, p.method_weight)):
@@ -441,7 +446,7 @@ class UniverseTab:
         self.store.set(store)
         self.method.set(method)
         notice(self.status, f"С {display(self.day)} для всех товаров действует выбор «{mode}». "
-               "Сами правила сохранены.")
+               "Значения в правилах прежние.")
 
     def preview(self):
         where = " / ".join(x for x in (self.store.get(), self.method.get()) if x != "—")
