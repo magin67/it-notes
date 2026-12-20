@@ -62,30 +62,30 @@ class DocumentLines:
     def documents(self):
         return dict(self.db.execute("SELECT Ссылка, Вид FROM Документы ORDER BY Ссылка"))
 
-    def bindings(self):
+    def bindings(self, property_name="Товары"):
         return dict(self.db.execute("""
-            SELECT Владелец, УровеньСостава FROM ВладельцыТоваров
-            WHERE Свойство = 'Товары' ORDER BY Владелец
-        """))
+            SELECT Владелец, УровеньСостава FROM ВладельцыСвойств
+            WHERE Свойство = ? ORDER BY Владелец
+        """, (property_name,)))
 
-    def set_level(self, owner_type, level):
+    def set_level(self, owner_type, level, property_name="Товары"):
         """Меняем назначение свойства целому виду документов, включая будущие документы."""
         if level not in (SERVICE, USER):
             raise ValueError("Неизвестный уровень состава.")
         with self.db:
             result = self.db.execute("""
-                UPDATE ВладельцыТоваров SET УровеньСостава = ?
-                WHERE Владелец = ? AND Свойство = 'Товары'
-            """, (level, owner_type))
+                UPDATE ВладельцыСвойств SET УровеньСостава = ?
+                WHERE Владелец = ? AND Свойство = ?
+            """, (level, owner_type, property_name))
             if result.rowcount != 1:
-                raise ValueError("Неизвестный вид документа.")
+                raise ValueError("Виду документа не назначено это свойство.")
 
-    def fields(self, owner=None):
+    def fields(self, owner=None, property_name="Товары"):
         """Все необязательные поля или доступные данному документу. Метка однозначна в обоих составах."""
         allowed = None
         if owner is not None:
             allowed = {r[0] for r in self.db.execute(
-                "SELECT Код FROM ДоступныеПоля WHERE Ссылка = ?", (owner,))}
+                "SELECT Код FROM ДоступныеПоля WHERE Ссылка = ? AND Свойство = ?", (owner, property_name))}
         fields = {}
         for r in self.db.execute("""
                 SELECT с.* FROM Составы с JOIN Атрибуты а USING (Код) ORDER BY а.rowid"""):
@@ -125,7 +125,7 @@ class DocumentLines:
             self.db.execute(f"""
                 CREATE TRIGGER {quoted(op + '_' + code)} BEFORE {event} ON Товары
                 WHEN {guard} AND NOT EXISTS (
-                    SELECT 1 FROM ДоступныеПоля WHERE Ссылка = NEW.Владелец AND Код = {literal}
+                    SELECT 1 FROM ДоступныеПоля WHERE Ссылка = NEW.Владелец AND Свойство = 'Товары' AND Код = {literal}
                 )
                 BEGIN
                     SELECT RAISE(ABORT, 'Атрибут не входит в назначенный состав');

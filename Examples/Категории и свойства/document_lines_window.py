@@ -90,7 +90,7 @@ class Compositions:
         self.matrix.bind("<<TreeviewSelect>>", lambda e: self.pick())
         self.action = ttk.Button(body, command=self.toggle, style="Go.TButton")
         self.action.grid(row=2, column=0, sticky="e", pady=(10, 0))
-        self.info = ttk.Label(body, style="Hint.TLabel", wraplength=390)
+        self.info = ttk.Label(body, style="Hint.TLabel", wraplength=335)
         self.info.grid(row=2, column=0, sticky="w", pady=(10, 0))
         foot = tk.Frame(self.root, bg="#edf2f6")
         foot.grid(row=2, column=0, sticky="ew", padx=16, pady=10)
@@ -130,7 +130,7 @@ class Compositions:
             self.action.configure(state="disabled", text="Исключение недоступно")
         else:
             self.info.configure(text=f"Колонка в SQLite — {field['Код']}")
-            text = "Исключить из пользовательского" if field[USER] else "Вернуть в пользовательский"
+            text = "Исключить из пользовательского состава" if field[USER] else "Вернуть в пользовательский состав"
             self.action.configure(state="normal", text=text)
 
     def toggle(self):

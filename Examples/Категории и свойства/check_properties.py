@@ -481,7 +481,7 @@ class Lines(unittest.TestCase):
 
     def test_one_property_two_owners(self):
         assignments = self.db.execute("""
-            SELECT Владелец, Свойство, ТипЗначения FROM ВладельцыТоваров
+            SELECT Владелец, Свойство, ТипЗначения FROM ВладельцыСвойств
             JOIN Свойства ON Имя = Свойство ORDER BY Владелец
         """)
         self.assertEqual([tuple(r) for r in assignments], [
@@ -528,6 +528,24 @@ class Lines(unittest.TestCase):
         self.model.set_level("Счета-фактуры", USER)
         self.assertEqual(self.model.rows("СФ1")[0][self.place], 9)
         self.assertEqual(self.model.rows("Н1")[0][self.place], 12)
+
+    def test_level_depends_on_both_owner_and_property(self):
+        self.extend()
+        other = "Возвратная тара"
+        with self.db:
+            self.db.execute("INSERT INTO Свойства VALUES (?, 'Товарная позиция')", (other,))
+            self.db.execute("INSERT INTO ВладельцыСвойств VALUES ('Накладные', ?, ?)", (other, SERVICE))
+        self.assertIn(self.place, self.model.fields("Н1"))
+        self.assertNotIn(self.place, self.model.fields("Н1", other))
+        self.model.set_level("Накладные", SERVICE)
+        self.model.set_level("Накладные", USER, other)
+        self.assertIn(self.place, self.model.fields("Н1", other))
+        self.assertNotIn(self.place, self.model.fields("Н1"))
+        self.assertEqual(self.model.bindings(other), {"Накладные": USER})
+        with self.assertRaises(sqlite3.IntegrityError), self.db:
+            self.db.execute("""UPDATE Товары SET "П_Грузовое место"=1 WHERE Владелец='Н1'""")
+        with self.assertRaises(ValueError):
+            self.model.set_level("Счета-фактуры", USER, other)
 
     def test_level_belongs_to_the_owner_category(self):
         self.extend()
