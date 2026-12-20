@@ -102,6 +102,8 @@ class Temporal:
 
     def guest(self, person, age_day, rule_day, known):
         """Возраст берём из анкеты. Группу для У1 определяем по выбранной редакции."""
+        if not person:
+            raise ValueError("Укажите гостя")
         row = self.guests.team.report(age_day, person)[0]
         age = row["years"]
         edition, full, changes, mistake = self.thresholds(rule_day, known)
@@ -129,6 +131,8 @@ class Temporal:
 
     def set_common(self, qty):
         """Изменить июльскую общую норму в опыте 11. Историю ввода здесь не ведём."""
+        if qty is None:
+            raise ValueError("Нужна числовая норма")
         self.stock.set_rule("2026-07-01", "Т1", NORM, ANY, None, qty)
 
     def warehouse(self, day):

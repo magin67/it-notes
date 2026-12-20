@@ -1,4 +1,4 @@
-"""Опыты второй части о категориях и свойствах. У каждой вкладки своя база в памяти."""
+"""Опыты второй части о категориях и свойствах. Учебные базы в памяти независимы."""
 
 from datetime import date
 import sqlite3
@@ -9,6 +9,7 @@ from analytics import Delivery, ALL, START, source
 from classification import AGE, DAYS, LIST, Classification
 from demo_ui import configure
 from positions import Ledger, FIRST, NEXT, label, number, ref
+from temporal import AS_OF, STOCK_DAYS, Temporal
 from universe import (ANY, COPIES, DEFAULT_POLICY, LOT, METHOD, NORM, NO_PRIORITY,
                       ORDER, PRODUCTS, STORE, WEIGHTS, Policy, Universe)
 
@@ -626,6 +627,111 @@ class ClassificationTab:
         self.refresh_banks()
 
 
+class TemporalTab:
+    def __init__(self, book, bold):
+        frame = ttk.Frame(book, padding=(14, 8))
+        book.add(frame, text="  13. Время  ")
+        self.model = Temporal()
+        controls = bar(frame)
+        ttk.Label(controls, text="Гость").pack(side="left")
+        people = [r["id"] for r in self.model.guests.team.report(DAYS[0])]
+        self.person = combo(controls, people, 5, self.show_group)
+        ttk.Label(controls, text="Возраст на дату").pack(side="left")
+        self.age = combo(controls, list(map(display, DAYS)), 11, self.show_group)
+        ttk.Label(controls, text="Правила на дату").pack(side="left")
+        self.rule = combo(controls, list(map(display, DAYS)), 11, self.show_group)
+        ttk.Button(controls, text="Сбросить опыт", command=self.reset).pack(side="right")
+
+        history = bar(frame)
+        ttk.Label(history, text="Учесть записи по").pack(side="left")
+        moments = [f"{display(t[:10])}  {t[11:]}" for t in AS_OF]
+        self.known = combo(history, moments, 19, self.show_group)
+        self.caption = ttk.Label(history, style="Strong.TLabel")
+        self.caption.pack(side="left")
+        self.groups = table(frame, [
+            ("Способ выбора", "Редакция целиком"), ("Границы", "0, 14, 15"),
+            ("Пол", "14"), ("Группа", "Младшая"), ("У1", "20 %"), ("Правило", "Р2"),
+        ], 3, bold)
+        self.groups.tag_configure("wrong", foreground="#932f19", background="#fff1e5")
+        self.info = ttk.Label(frame, style="Hint.TLabel")
+        self.info.pack(anchor="w", pady=4)
+        ttk.Separator(frame).pack(fill="x", pady=6)
+
+        edit = bar(frame)
+        ttk.Label(edit, text="Т1   ·   Северный     /     Общая норма с 1 июля, шт.",
+                  style="Strong.TLabel").pack(side="left")
+        self.qty = ttk.Entry(edit, width=8)
+        self.qty.pack(side="left", padx=10)
+        self.qty.bind("<Return>", lambda _: self.save())
+        self.apply = ttk.Button(edit, text="Изменить норму", style="Go.TButton", command=self.save)
+        self.apply.pack(side="left")
+        self.stock = table(frame, [
+            ("На дату", "00.00.0000"), ("Общая", "999999"), ("Своя", "50"),
+            ("Активны", "Р2, Р4"), ("По записям", "999999"), ("По границам", "999999"),
+            ("Выбрано", "Р4"),
+        ], 4, bold)
+        self.status = ttk.Label(frame)
+        self.status.pack(anchor="w", pady=4)
+        self.defaults()
+
+    def defaults(self):
+        self.person.current(0)
+        self.age.current(1)
+        self.rule.current(1)
+        self.known.current(3)
+        self.qty.delete(0, "end")
+        self.qty.insert(0, "12")
+        self.show_group()
+        self.show_stock()
+
+    def reset(self):
+        self.model.close()
+        self.model = Temporal()
+        self.defaults()
+
+    def show_group(self):
+        self.result = g = self.model.guest(self.person.get(), DAYS[self.age.current()],
+                                           DAYS[self.rule.current()], AS_OF[self.known.current()])
+        names = self.model.guests.bands()
+        age = "?" if g.years is None else str(g.years)
+        self.caption.configure(text=f"Полных лет — {age}     ·     Редакция {g.edition or '—'}")
+        self.groups.delete(*self.groups.get_children())
+        for i, (name, value) in enumerate(g.variants()):
+            tags = ("odd",) if i == 1 else ()
+            if i == 2 and value.bounds != g.full.bounds:
+                tags = ("wrong",)
+            floor = "—" if value.floor is None else value.floor
+            self.groups.insert("", "end", tags=tags, values=(
+                name, ", ".join(map(str, value.bounds)) or "—", floor, names.get(value.band, "—"),
+                value.discount, value.rule or "—"))
+        if g.problem:
+            notice(self.info, g.problem + ". Скидка по группе не определена.", True)
+        elif g.mistake.band != g.full.band:
+            notice(self.info, "Если забыть снять границу 14, гость останется в старшей группе.", True)
+        elif g.mistake.bounds != g.full.bounds:
+            notice(self.info, "Ответы совпали, хотя границы разные. Проверьте Ф1 на 1 июля.")
+        else:
+            notice(self.info, "Исправление ввели 3 июля в 10:00. Сравните с ответом на минуту раньше.")
+
+    def show_stock(self):
+        self.rows = [self.model.warehouse(day) for day in STOCK_DAYS]
+        self.stock.delete(*self.stock.get_children())
+        for i, row in enumerate(self.rows):
+            self.stock.insert("", "end", values=(
+                display(row.day), row.common, "—" if row.private is None else row.private,
+                ", ".join(f"Р{k}" for k in row.active), row.by_assignment, row.by_activity,
+                f"Р{row.chosen}"), tags=("total",) if i == 3 else (("odd",) if i % 2 else ()))
+        notice(self.status, f"15 июля прекращается Р2. Уже действует Р4 с нормой {self.rows[-1].by_activity} шт.")
+
+    def save(self):
+        try:
+            self.model.set_common(int(self.qty.get()))
+        except ValueError:
+            notice(self.status, "Введите целое число от 0 до 999 999.", True)
+            return
+        self.show_stock()
+
+
 class AnalyticsWindow:
     def __init__(self, root):
         self.root = root
@@ -643,6 +749,7 @@ class AnalyticsWindow:
         self.ledger = PositionTab(self.book, bold)
         self.universe = UniverseTab(self.book, bold)
         self.classification = ClassificationTab(self.book, bold)
+        self.temporal = TemporalTab(self.book, bold)
         root.protocol("WM_DELETE_WINDOW", self.close)
 
     def close(self):
@@ -650,6 +757,7 @@ class AnalyticsWindow:
         self.ledger.model.close()
         self.universe.model.close()
         self.classification.model.close()
+        self.temporal.model.close()
         self.root.destroy()
 
 
@@ -660,6 +768,7 @@ if __name__ == "__main__":
     start = parser.add_mutually_exclusive_group()
     start.add_argument("--universe", action="store_true", help="сразу открыть опыт 11")
     start.add_argument("--classification", action="store_true", help="сразу открыть опыт 12")
+    start.add_argument("--temporal", action="store_true", help="сразу открыть опыт 13")
     options = parser.parse_args()
     root = tk.Tk()
     app = AnalyticsWindow(root)
@@ -667,6 +776,8 @@ if __name__ == "__main__":
         app.book.select(2)
     elif options.classification:
         app.book.select(3)
+    elif options.temporal:
+        app.book.select(4)
     root.update_idletasks()
     root.minsize(root.winfo_reqwidth(), root.winfo_reqheight())
     root.mainloop()
