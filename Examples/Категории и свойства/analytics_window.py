@@ -10,6 +10,7 @@ from classification import AGE, DAYS, LIST, Classification
 from demo_ui import configure
 from positions import Ledger, FIRST, NEXT, label, number, ref
 from temporal import AS_OF, STOCK_DAYS, Temporal
+from transfer import AUGUST, DOCS, JULY, JUNE, PAYMENT, Transfer
 from universe import (ANY, COPIES, DEFAULT_POLICY, LOT, METHOD, NORM, NO_PRIORITY,
                       ORDER, PRODUCTS, STORE, WEIGHTS, Policy, Universe)
 
@@ -732,6 +733,141 @@ class TemporalTab:
         self.show_stock()
 
 
+class TransferTab:
+    def __init__(self, book, bold):
+        frame = ttk.Frame(book, padding=(14, 8))
+        book.add(frame, text="  14. Перенос  ")
+        self.model = Transfer()
+        head = bar(frame)
+        ttk.Label(head, text="Счёт 62   ·   К1   ·   Остаток на 30 июня — 110 000 руб.",
+                  style="Strong.TLabel").pack(side="left")
+        ttk.Button(head, text="Сбросить опыт", command=self.reset).pack(side="right")
+        edit = bar(frame)
+        self.fields = []
+        for name, width in (("Д17", 10), ("Д18", 10), ("Основание", 18)):
+            ttk.Label(edit, text=name).pack(side="left")
+            field = ttk.Entry(edit, width=width)
+            field.pack(side="left", padx=(5, 12))
+            self.fields.append(field)
+        self.presets = []
+        for title, amounts in (("Сверка", (70000, 40000)), ("Гипотеза", (60000, 50000))):
+            button = ttk.Button(edit, text=title,
+                                command=lambda a=amounts, t=title: self.fill(*a, t))
+            button.pack(side="left", padx=3)
+            self.presets.append(button)
+
+        actions = bar(frame)
+        self.split = ttk.Button(actions, text="1 июля · Перенести", style="Go.TButton",
+                                command=self.distribute)
+        self.split.pack(side="left", padx=(0, 18))
+        self.amounts = (PAYMENT, 110000)
+        self.amount = combo(actions, [number(n) for n in self.amounts], 9, self.show_payment)
+        self.pay = ttk.Button(actions, text="Оплатить Д17",
+                              command=lambda: self.run(self.model.payment, JULY,
+                                                       self.amounts[self.amount.current()], "Д17"))
+        self.merge = ttk.Button(actions, text="1 августа · Свернуть",
+                                command=lambda: self.run(self.model.merge))
+        for button in (self.pay, self.merge):
+            button.pack(side="left", padx=(0, 10))
+        self.status = ttk.Label(frame)
+        self.status.pack(anchor="w", pady=4)
+        self.rows = table(frame, [
+            ("На дату", "01.07 · после переноса"), ("П7 · К1", ""), ("П4 · Д17", ""),
+            ("П5 · Д18", ""), ("Итого 62", ""), ("П3 · Банк", ""),
+        ], 4, bold)
+        self.info = ttk.Label(frame, style="Hint.TLabel")
+        self.info.pack(anchor="w", pady=5)
+        ttk.Label(frame, text="Проводки по порядку проведения, руб.", style="Strong.TLabel").pack(
+            anchor="w", pady=(6, 0))
+        self.log = table(frame, [
+            ("Дата", "00.00.0000"), ("Вид", "Перенос"), ("Дт", "П7"), ("Кт", "П7"),
+            ("Сумма", ""), ("Основание", "Свёртка по контрагенту"),
+        ], 6, bold)
+        self.refresh()
+        self.fill(70000, 0, "Только Д17")
+
+    def fill(self, first, second, basis):
+        for field, value in zip(self.fields, (first, second, basis)):
+            field.delete(0, "end")
+            field.insert(0, str(value))
+        notice(self.status, "Нажмите «Перенести». Можно изменить суммы и основание.")
+
+    def show_payment(self):
+        before = self.model.balances(JULY, opening=True)
+        amount = self.amounts[self.amount.current()]
+        notice(self.status, f"После оплаты на Д17 будет {number(before[4] - amount)} руб., "
+               f"на счёте 62 всего {number(before[4] + before[5] - amount)} руб.")
+
+    def distribute(self):
+        try:
+            values = [int(field.get().replace(" ", "")) for field in self.fields[:2]]
+        except ValueError:
+            notice(self.status, "Укажите обе суммы в целых рублях.", True)
+            return
+        shares = {("К1", doc): value for doc, value in zip(DOCS, values)}
+        self.run(self.model.split, shares, self.fields[2].get())
+
+    def run(self, action, *args):
+        try:
+            action(*args)
+        except (ValueError, sqlite3.IntegrityError) as exc:
+            notice(self.status, str(exc), True)
+            return
+        self.refresh()
+
+    def reset(self):
+        self.model.close()
+        self.model = Transfer()
+        self.amount.current(0)
+        self.refresh()
+        self.fill(70000, 0, "Только Д17")
+
+    def refresh(self):
+        opening = self.model.balances(JULY, opening=True)
+        end = self.model.balances(JULY)
+        merged = self.model.balances(AUGUST, opening=True)
+        stages = (("30.06 · конец дня", self.model.balances(JUNE)), ("01.07 · после переноса", opening),
+                  ("01.07 · конец дня", end), ("01.08 · после свёртки", merged))
+        self.rows.delete(*self.rows.get_children())
+        for title, row in stages:
+            amounts = ("—",) * 5 if row is None else tuple(map(number, (
+                row[7], row[4], row[5], row[7] + row[4] + row[5], row[3])))
+            self.rows.insert("", "end", values=(title, *amounts),
+                             tags=("empty",) if row is None else ("total",) if row is merged else ())
+
+        self.log.delete(*self.log.get_children())
+        for line in self.model.journal():
+            self.log.insert("", "end", values=(
+                display(line["День"]), line["Вид"], ref(line["Дебет"]), ref(line["Кредит"]),
+                number(line["Сумма"]), line["Основание"] or "Поступление в банк"),
+                tags=("odd",) if line["Вид"] == "Перенос" else ())
+
+        turnover = self.model.turnover(JULY)
+        for widget in (*self.fields, *self.presets, self.split):
+            widget.configure(state="normal" if opening is None else "disabled")
+        july_open = opening is not None and merged is None
+        can_pay = july_open and "Оплата" not in turnover
+        self.amount.configure(state="readonly" if can_pay else "disabled")
+        self.pay.configure(state="normal" if can_pay else "disabled")
+        self.merge.configure(state="normal" if july_open else "disabled")
+        if turnover is None:
+            self.info.configure(text="Прочерк — переход ещё не выполнен. Ноль — остаток известен.")
+            return
+        debit, credit = turnover.get("Перенос", (0, 0))
+        paid = turnover.get("Оплата", (0, 0))[1]
+        self.info.configure(text=f"1 июля   ·   Обороты 62   ·   Перенос  Дт {number(debit)}  "
+                                 f"Кт {number(credit)}   ·   Оплата  Кт {number(paid)}")
+        if merged:
+            notice(self.status, "Снова П7. Июльские суммы по документам сохранились. Сравните оба варианта.")
+        elif paid and end[4] and end[4] + end[5] == 0:
+            notice(self.status, "Итого по счёту ноль. Сверните остатки и посмотрите, сколько будет проводок.")
+        elif paid:
+            notice(self.status, f"После оплаты на Д17 осталось {number(end[4])} руб. "
+                   "Теперь сверните остатки по К1.")
+        else:
+            notice(self.status, "Перенос выполнен. Сравните остатки до и после оплаты по Д17.")
+
+
 class AnalyticsWindow:
     def __init__(self, root):
         self.root = root
@@ -750,6 +886,7 @@ class AnalyticsWindow:
         self.universe = UniverseTab(self.book, bold)
         self.classification = ClassificationTab(self.book, bold)
         self.temporal = TemporalTab(self.book, bold)
+        self.transfer = TransferTab(self.book, bold)
         root.protocol("WM_DELETE_WINDOW", self.close)
 
     def close(self):
@@ -758,6 +895,7 @@ class AnalyticsWindow:
         self.universe.model.close()
         self.classification.model.close()
         self.temporal.model.close()
+        self.transfer.model.close()
         self.root.destroy()
 
 
@@ -769,6 +907,7 @@ if __name__ == "__main__":
     start.add_argument("--universe", action="store_true", help="сразу открыть опыт 11")
     start.add_argument("--classification", action="store_true", help="сразу открыть опыт 12")
     start.add_argument("--temporal", action="store_true", help="сразу открыть опыт 13")
+    start.add_argument("--transfer", action="store_true", help="сразу открыть опыт 14")
     options = parser.parse_args()
     root = tk.Tk()
     app = AnalyticsWindow(root)
@@ -778,6 +917,8 @@ if __name__ == "__main__":
         app.book.select(3)
     elif options.temporal:
         app.book.select(4)
+    elif options.transfer:
+        app.book.select(5)
     root.update_idletasks()
     root.minsize(root.winfo_reqwidth(), root.winfo_reqheight())
     root.mainloop()
