@@ -13,7 +13,8 @@ PERIOD = "Обороты"
 TREE = "Иерархия оборотов"
 INTERVAL = "Интервалы"
 PULSE = "Амплитуды"
-METHODS = (LOG, DAILY, EXACT, PERIOD, TREE, INTERVAL, PULSE)
+PULSE_TREE = "Дерево амплитуд"
+METHODS = (LOG, DAILY, EXACT, PERIOD, TREE, INTERVAL, PULSE, PULSE_TREE)
 
 SCHEMA = Path(__file__).with_suffix(".sql").read_text(encoding="utf-8")
 INSERT = "INSERT INTO movement(day, amount) VALUES (?, ?)"
@@ -29,21 +30,27 @@ TAIL = ("(SELECT coalesce(sum(amount), 0) FROM movement "
         "WHERE day > {edge} AND day <= {day})")
 
 
-def _tree_sum(slots):
+def _tree_sum(method, slots):
     # Фиксированная длина запроса, один поиск по набору ключей на всю сумму.
-    return f"(SELECT coalesce(sum(value), 0) FROM summary WHERE day IN ({slots}))"
+    field, table = ("amount", "amplitude") if method == PULSE_TREE else ("value", "summary")
+    return f"(SELECT coalesce(sum({field}), 0) FROM {table} WHERE day IN ({slots}))"
 
 
 def queries(method, slots, daily):
     """На один ответ один запрос. Имена и выражения заданы в программе."""
     if method == LOG:
         return TOTAL, TOTAL
-    if method == TREE:
-        total = _tree_sum(slots)
+    if method in (TREE, PULSE_TREE):
+        total = _tree_sum(method, slots)
+        balance, change = total, f"{total} - {total}"
+        if method == PULSE_TREE:
+            # Прибавляем поправку к итогу, разность поправок к разности итогов.
+            base = VALUE.format(t="?")
+            balance = f"{base} + {balance}"
+            change = f"{base} - {base} + {change}"
         if daily:
-            return f"SELECT {total}", f"SELECT {total} - {total}"
-        return (f"SELECT {total} + ({TOTAL})",
-                f"SELECT {total} - {total} + ({TOTAL}) - ({TOTAL})")
+            return f"SELECT {balance}", f"SELECT {change}"
+        return f"SELECT {balance} + ({TOTAL})", f"SELECT {change} + ({TOTAL}) - ({TOTAL})"
     # :left и :right — границы слева от дат запроса :start и :end, включая совпадение.
     first, last = VALUE.format(t=":left"), VALUE.format(t=":right")
     start = TAIL.format(edge=":left", day=":start")
@@ -84,6 +91,8 @@ class Totals:
         self.daily = len(self.edges) == self.last + 1
         self.as_of, self.net = queries(method, slots, self.daily)
         self.tree_update = f"UPDATE summary SET value = value + ? WHERE day IN ({slots})"
+        if method == PULSE_TREE:
+            self.read_shift = "SELECT " + _tree_sum(method, slots)
         self.db = sqlite3.connect(":memory:")
         try:
             self.db.executescript(SCHEMA)
@@ -136,13 +145,17 @@ class Totals:
             raise ValueError("Дата за пределами истории")
         return bisect_right(self.edges, day) - 1
 
-    def _keys(self, i, update=False):
+    def _path(self, i, update=False):
         # Двоичные блоки строятся по номерам интервалов, даже если длины разные.
         keys = []
         while 0 < i < len(self.edges):
             keys.append(self.edges[i])
             width = i & -i
             i += width if update else -width
+        return keys
+
+    def _keys(self, i, update=False):
+        keys = self._path(i, update)
         # В IN повторяющиеся пропуски не дают совпадений. Все реальные даты >= 0.
         return keys + [-1] * (self.levels - len(keys))
 
@@ -151,8 +164,10 @@ class Totals:
         edge = self.edges[i]
         if self.method == LOG:
             return self.opening + self._sum(0, day)
-        if self.method == TREE:
+        if self.method in (TREE, PULSE_TREE):
             args = self._keys(i)
+            if self.method == PULSE_TREE:
+                args.insert(0, edge)
             if not self.daily:
                 args.extend((edge, day))
         else:
@@ -167,20 +182,36 @@ class Totals:
             raise ValueError("Начало позже конца периода")
         if self.method == LOG or left == right:
             return self._sum(start, end)
-        if self.method == TREE:
+        if self.method in (TREE, PULSE_TREE):
             args = self._keys(j) + self._keys(i)
+            if self.method == PULSE_TREE:
+                args[:0] = (right, left)
             if not self.daily:
                 args.extend((right, end, left, start))
         else:
             args = {"left": left, "start": start, "right": right, "end": end}
         return self.db.execute(self.net, args).fetchone()[0]
 
-    def _pulse(self, day, amount):
-        if amount:
-            self.db.execute("""
-                INSERT INTO amplitude VALUES (?, ?)
-                ON CONFLICT(day) DO UPDATE SET amount = amount + excluded.amount
-            """, (day, amount))
+    def _adjust_pair(self, i, j, amount):
+        """Поправка amount на границах i, ..., j-1. Всегда 0 < i < j."""
+        if self.method == PULSE:
+            args = [self.edges[i], amount, self.edges[j], -amount]
+        else:
+            plus, minus = self._path(i, True), self._path(j, True)
+            # У общего блока сумма изменений равна нулю. Отбрасываем общий конец путей.
+            while plus and minus and plus[-1] == minus[-1]:
+                plus.pop()
+                minus.pop()
+            args = []
+            for key in plus:
+                args.extend((key, amount))
+            for key in minus:
+                args.extend((key, -amount))
+        values = ",".join(["(?,?)"] * (len(args) // 2))
+        self.db.execute(f"""
+            INSERT INTO amplitude VALUES {values}
+            ON CONFLICT(day) DO UPDATE SET amount = amount + excluded.amount
+        """, args)
 
     def post(self, entries):
         """Весь пакет вместе с обслуживанием итогов в одной транзакции."""
@@ -209,37 +240,45 @@ class Totals:
                         self.db.execute("INSERT INTO correction VALUES (?, ?, ?)",
                                         (edge, self.last, amount))
                     else:
-                        self._pulse(edge, amount)
-                        self._pulse(self.last, -amount)
+                        self._adjust_pair(i, len(self.edges) - 1, amount)
+
+    def _shift(self, i):
+        if self.method == PULSE_TREE:
+            return self.db.execute(self.read_shift, self._keys(i)).fetchone()[0]
+        return self.db.execute("SELECT coalesce(sum(amount),0) FROM amplitude WHERE day <= ?",
+                               (self.edges[i],)).fetchone()[0]
 
     def settle(self, day):
         """Включить накопленную поправку в один итог, сохранив все остальные ответы."""
-        if self.method != PULSE or self.edges[self._index(day)] != day or day in (0, self.last):
+        i = self._index(day)
+        if self.method not in (PULSE, PULSE_TREE) or self.edges[i] != day or day in (0, self.last):
             raise ValueError("Выберите внутреннюю границу в опыте с амплитудами")
         with self.db:
-            shift = self.db.execute("SELECT coalesce(sum(amount),0) FROM amplitude WHERE day <= ?",
-                                    (day,)).fetchone()[0]
+            shift = self._shift(i)
             if shift:
                 self.db.execute("UPDATE summary SET value = value + ? WHERE day = ?", (shift, day))
-                self._pulse(day, -shift)
-                self._pulse(self.edges[bisect_right(self.edges, day)], shift)
+                self._adjust_pair(i, i + 1, -shift)
 
     def blocks(self, day):
         """Все блоки с отметкой об участии в запросе и оборот незавершённого интервала."""
-        if self.method != TREE:
-            raise ValueError("У этого способа нет иерархии оборотов")
+        if self.method not in (TREE, PULSE_TREE):
+            raise ValueError("У этого способа нет дерева")
         i = self._index(day)
-        used = set(self._keys(i))
+        used = set(self._path(i))
         rows = []
-        for j, (right, value) in enumerate(self.db.execute(
-                "SELECT day, value FROM summary WHERE day > 0 ORDER BY day"), 1):
+        sql = "SELECT day, value FROM summary WHERE day > 0 ORDER BY day"
+        if self.method == PULSE_TREE:
+            # Для показа оставляем в списке и отсутствующие в таблице нулевые блоки.
+            sql = """SELECT s.day, coalesce(a.amount,0) FROM summary s
+                     LEFT JOIN amplitude a ON a.day=s.day WHERE s.day > 0 ORDER BY s.day"""
+        for j, (right, value) in enumerate(self.db.execute(sql), 1):
             left = self.edges[j - (j & -j)]
             rows.append((j, left, right, value, right in used))
         return rows, self._sum(self.edges[i], day)
 
     def trace(self):
         """По строке на границу для разбора примера с долгом."""
-        if self.method != PULSE:
+        if self.method not in (PULSE, PULSE_TREE):
             raise ValueError("Таблица предназначена для опыта с амплитудами")
         rows = []
         correction = prev = 0
@@ -247,6 +286,9 @@ class Totals:
             SELECT s.day, s.value, coalesce(a.amount,0) FROM summary s
             LEFT JOIN amplitude a ON a.day=s.day WHERE s.day > 0 ORDER BY s.day
         """):
+            if self.method == PULSE_TREE:
+                # В строке хранится сумма блока. Отдельная амплитуда — разность поправок.
+                impulse = self._shift(len(rows) + 1) - correction
             correction += impulse
             rows.append((day, self._sum(prev, day), base + self.opening,
                          impulse, correction, self.balance(day)))

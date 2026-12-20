@@ -14,7 +14,7 @@ import compare_totals as bench
 from demo_ui import configure
 from positions import Ledger, FIRST, NEXT, label, number, ref
 from temporal import AS_OF, STOCK_DAYS, Temporal
-from totals import TREE, debt
+from totals import PULSE, PULSE_TREE, TREE, debt
 from transfer import AUGUST, DOCS, JULY, JUNE, PAYMENT, Transfer
 from universe import (ANY, COPIES, DEFAULT_POLICY, LOT, METHOD, NORM, NO_PRIORITY,
                       ORDER, PRODUCTS, STORE, WEIGHTS, Policy, Universe)
@@ -879,7 +879,7 @@ class TotalsTab:
         book.add(frame, text="  15. Итоги  ")
         self.model = debt()
         self.tree = debt(TREE)
-        self.hierarchy = tk.BooleanVar(master=frame)
+        self.pulse_tree = debt(PULSE_TREE)
         edit = bar(frame)
         ttk.Label(edit, text="Долг РиК", style="Strong.TLabel").pack(side="left", padx=(0, 12))
         self.early = ttk.Button(edit, text="7-е · −30", command=lambda: self.post(7, -30))
@@ -887,8 +887,7 @@ class TotalsTab:
         self.recalc = ttk.Button(edit, command=self.settle)
         for button in (self.early, self.extra, self.recalc):
             button.pack(side="left", padx=(0, 8))
-        ttk.Checkbutton(edit, text="Иерархия", variable=self.hierarchy,
-                        command=self.refresh).pack(side="left")
+        self.mode = combo(edit, [PULSE, PULSE_TREE, TREE], 19, self.refresh)
         ttk.Button(edit, text="Сбросить опыт", command=self.reset).pack(side="right")
         self.rows = table(frame, [
             ("Граница", "25-е"), ("Оборот", ""), ("Хранимый итог", ""),
@@ -920,25 +919,30 @@ class TotalsTab:
         self.timings = table(frame, [
             ("Способ", "Остатки на границах"), ("Запись, мкс", ""), ("На дату, мкс", ""),
             ("За 90 дней, мкс", ""), ("Правок итогов", ""),
+            ("Строк поправок", ""), ("Пересчёт, мкс", ""),
         ], len(bench.METHODS), bold)
         self.clear()
 
     def post(self, day, amount):
         self.model.post([(day, amount)])
         self.tree.post([(day, amount)])
+        self.pulse_tree.post([(day, amount)])
         (self.early if day == 7 else self.extra).configure(state="disabled")
         self.refresh()
 
     def settle(self):
         self.model.settle(self.next_edge)
+        self.pulse_tree.settle(self.next_edge)
         self.refresh()
 
     def reset(self):
         self.model.close()
         self.tree.close()
+        self.pulse_tree.close()
         self.model = debt()
         self.tree = debt(TREE)
-        self.hierarchy.set(False)
+        self.pulse_tree = debt(PULSE_TREE)
+        self.mode.current(0)
         self.early.configure(state="normal")
         self.extra.configure(state="normal")
         self.day.current(7)
@@ -947,11 +951,10 @@ class TotalsTab:
     def refresh(self):
         self.rows.delete(*self.rows.get_children())
         day = self.day.current() + 1
-        if self.hierarchy.get():
+        mode = self.mode.get()
+        if mode == TREE:
             self.recalc.configure(text="Пересчитать итог", state="disabled")
-            headings = ("№", "С дня", "По день", "Интервалов", "Оборот", "В расчёт")
-            for column, title in zip(self.rows["columns"], headings):
-                self.rows.heading(column, text=title)
+            self.headings(("№", "С дня", "По день", "Интервалов", "Оборот", "В расчёт"))
             rows, tail = self.tree.blocks(day)
             parts = []
             for j, left, right, value, used in rows:
@@ -965,16 +968,39 @@ class TotalsTab:
                                   f"Остаток   {self.tree.balance(day)}")
             return
 
-        for column in self.rows["columns"]:
-            self.rows.heading(column, text=column)
-        data = self.model.trace()
-        for day, flow, base, impulse, shift, result in data:
-            self.rows.insert("", "end", values=(f"{day}-е", flow, base, impulse, shift, result),
-                             tags=("total",) if shift else ())
+        model = self.pulse_tree if mode == PULSE_TREE else self.model
+        data = model.trace()
         self.next_edge = next((r[0] for r in data if r[4]), None)
         self.recalc.configure(text=f"Пересчитать {self.next_edge}-е" if self.next_edge else "Пересчитать итог",
                               state="normal" if self.next_edge else "disabled")
+        if mode == PULSE_TREE:
+            self.show_pulse_blocks(day, data)
+            return
+        self.headings(self.rows["columns"])
+        for edge, flow, base, impulse, shift, result in data:
+            self.rows.insert("", "end", values=(f"{edge}-е", flow, base, impulse, shift, result),
+                             tags=("total",) if shift else ())
         self.show_balance()
+
+    def headings(self, titles):
+        for column, title in zip(self.rows["columns"], titles):
+            self.rows.heading(column, text=title)
+
+    def show_pulse_blocks(self, day, data):
+        self.headings(("Граница", "Блок", "Амплитуда", "В блоке", "В расчёт", "Итог"))
+        rows, tail = self.pulse_tree.blocks(day)
+        stored = self.pulse_tree.opening
+        shift = 0
+        for (_, lo, hi, value, used), (_, _, base, impulse, _, _) in zip(rows, data):
+            self.rows.insert("", "end", values=(f"{hi}-е", f"({lo}, {hi}]", impulse, value,
+                                                 value if used else "—", base),
+                             tags=("total",) if used else ())
+            if hi <= day:
+                stored = base
+            if used:
+                shift += value
+        self.answer.configure(text=f"Итог   {stored}       Поправка   {shift:+}       Журнал   {tail:+}"
+                              f"       Остаток   {self.pulse_tree.balance(day)}")
 
     def show_balance(self):
         amount = self.model.balance(self.day.current() + 1)
@@ -984,7 +1010,7 @@ class TotalsTab:
     def clear(self):
         self.timings.delete(*self.timings.get_children())
         for method in bench.METHODS:
-            self.timings.insert("", "end", values=(method, "—", "—", "—", "—"))
+            self.timings.insert("", "end", values=(method, *("—",) * 6))
         notice(self.status, "Отдельный журнал · 43 200 движений. Правки итогов считаем за весь пакет.")
 
     def start(self):
@@ -993,7 +1019,7 @@ class TotalsTab:
         self.clear()
         for widget in (self.case, self.size, self.step, self.measure):
             widget.configure(state="disabled")
-        notice(self.status, "Сравниваем семь способов на копиях журнала. Проверяем каждый ответ…")
+        notice(self.status, "Сравниваем восемь способов на копиях журнала. Проверяем каждый ответ…")
         # Рабочий поток создаёт собственные соединения SQLite и не обращается к Tk.
         replies = Queue()
 
@@ -1022,10 +1048,12 @@ class TotalsTab:
         for i, row in enumerate(result):
             values = [f"{median(times):.2f}".replace(".", ",") for times in
                       (row.writes, row.balances, row.turnovers)]
-            self.timings.insert("", "end", values=(row.method, *values, number(row.updates)),
-                                tags=("odd",) if i % 2 else ())
-        notice(self.status, f"Ответы совпали · медиана {bench.RUNS} прогонов, мкс на операцию. "
-               "Правки итогов за весь пакет.")
+            extra = "—" if row.corrections is None else number(row.corrections)
+            recalc = f"{median(row.settlements):.2f}".replace(".", ",") if row.settlements else "—"
+            cells = (row.method, *values, number(row.updates), extra, recalc)
+            self.timings.insert("", "end", values=cells, tags=("odd",) if i % 2 else ())
+        notice(self.status, f"Ответы совпали · медиана {bench.RUNS} прогонов. "
+               "Строки до пересчёта. Время пересчёта одной границы.")
 
 
 class AnalyticsWindow:
@@ -1059,6 +1087,7 @@ class AnalyticsWindow:
         self.transfer.model.close()
         self.totals.model.close()
         self.totals.tree.close()
+        self.totals.pulse_tree.close()
         self.root.destroy()
 
 

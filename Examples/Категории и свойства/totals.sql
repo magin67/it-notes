@@ -23,6 +23,8 @@ CREATE TABLE correction (
 );
 CREATE INDEX correction_start ON correction(start_day, end_day, amount);
 
+-- В отдельной базе каждого опыта здесь храним либо амплитуду на границе,
+-- либо сумму амплитуд блока Фенвика. В обоих случаях отсутствующая строка означает 0.
 CREATE TABLE amplitude (
     day INTEGER PRIMARY KEY,
     amount INTEGER NOT NULL CHECK (typeof(amount) = 'integer')
