@@ -4,12 +4,14 @@
 Примеры независимы. У нормы две границы действия, у адреса только начало.
 В задаче о команде сравниваются возраст на дату, срок и возраст на старте.
 В задаче о контрагентах проверяются оба направления регистра и свойства роли.
+В табличных частях добавляем колонки и пробуем сменить детерминант.
 """
 
 import sqlite3
 import unittest
 
 from counterparties import Counterparties
+from document_lines import DocumentLines, MergeConflict, NEW_KEY
 from team import FILTERS, START, Team
 
 
@@ -461,6 +463,157 @@ class Roles(unittest.TestCase):
                                  presentation="Изменено", limit=1, specific={"Номер карты лояльности": "0045"})
         self.assertEqual(self.model.fields("К1"), before)
         self.assertEqual(self.model.fields("К2")["Представление"], ("О17", "Вектор"))
+
+
+class Lines(unittest.TestCase):
+    def setUp(self):
+        self.model = DocumentLines()
+        self.addCleanup(self.model.close)
+        self.db = self.model.db
+        self.place = "Грузовое место"
+
+    def snapshot(self):
+        return {doc: [dict(r) for r in self.model.rows(doc)] for doc in self.model.documents()}
+
+    def extend(self):
+        self.model.add_attribute(self.place, "Целое число")
+        self.model.fill_example()
+
+    def test_one_property_two_owners(self):
+        assignments = self.db.execute("""
+            SELECT Владелец, Свойство, ТипЗначения FROM ВладельцыТоваров
+            JOIN Свойства ON Имя = Свойство ORDER BY Владелец
+        """)
+        self.assertEqual([tuple(r) for r in assignments], [
+            ("Накладные", "Товары", "Товарная позиция"),
+            ("Счета-фактуры", "Товары", "Товарная позиция"),
+        ])
+        self.assertEqual(len(self.model.rows("Н1")), 3)
+        self.assertEqual(len(self.model.rows("СФ1")), 2)
+        self.assertEqual(self.model.rows("Н1", 2)[0]["Сумма"], 200)
+        self.assertEqual(self.model.rows("СФ1", 2)[0]["Сумма"], 120)
+        self.assertEqual(self.model.rows("Н1", 7), [])
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.model.add_line("Н99", "Шкаф", 1, 200)
+
+    def test_physical_extension_and_projection(self):
+        before = self.snapshot()
+        self.extend()
+        self.assertEqual(self.model.key(), ("Владелец", "НомерСтроки"))
+        column = self.db.execute("PRAGMA table_info(Товары)").fetchall()[-1]
+        self.assertEqual(tuple(column)[1:], (self.place, "INTEGER", 0, None, 0))
+        for doc, original in before.items():
+            self.assertEqual([dict(r) for r in self.model.rows(doc, service=True)], original)
+        self.model.edit(("Н1", 1), quantity=5)
+        self.assertEqual(self.model.rows("Н1", 1)[0]["Сумма"], 500)
+        self.assertEqual(self.model.rows("Н1", 1)[0][self.place], 12)
+        self.assertIsNone(self.model.rows("СФ1", 1)[0][self.place])
+        self.model.add_line("Н1", "Шкаф", 1, 200)
+        self.assertIsNone(self.model.rows("Н1", 4)[0][self.place])
+
+    def test_only_optional_non_key_fields(self):
+        self.extend()
+        for name in ("", "Владелец", "цЕнА", "Номер строки", "Сумма", "Грузовое  место", 'a"b', "№"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.model.add_attribute(name, "Строка")
+        with self.assertRaises(ValueError):
+            self.model.add_attribute("Серия", "Строка PRIMARY KEY")
+        with self.assertRaises(ValueError):
+            self.model.edit(("Н1", 1), extra={"НомерСтроки": 2})
+        with self.db:
+            self.db.execute("UPDATE ТипыЗначений SET РасширениеРазрешено = 0")
+        with self.assertRaises(ValueError):
+            self.model.add_attribute("Серия", "Строка")
+        self.assertEqual(self.model.attributes(), {self.place: "Целое число"})
+
+    def test_atomic_column_creation(self):
+        # Имитируем ошибку изменения таблицы уже после записи описания.
+        self.db.execute("ALTER TABLE Товары ADD COLUMN Серия TEXT")
+        with self.assertRaises(sqlite3.OperationalError):
+            self.model.add_attribute("Серия", "Строка")
+        self.assertEqual(self.model.attributes(), {})
+        with self.assertRaisesRegex(ValueError, "расходятся"):
+            self.model.upgrade()
+        self.assertEqual(self.model.version, 1)
+
+    def test_invalid_values_and_repeat_example(self):
+        self.extend()
+        before = self.snapshot()
+        for bad in (1.2, "АБ", True, 2**64):
+            with self.subTest(value=bad), self.assertRaises(ValueError):
+                self.model.edit(("Н1", 1), quantity=6, extra={self.place: bad})
+        with self.assertRaises(ValueError):
+            self.model.fill_example()
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("""UPDATE Товары SET "Грузовое место" = 'текст'""")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_conflict_blocks_every_document(self):
+        self.extend()
+        self.model.add_attribute("Комментарий", "Строка")
+        self.model.edit(("Н1", 1), extra={"Комментарий": "Только эта строка"})
+        self.model.add_line("СФ1", "Стол", 1, 100)
+        self.model.edit(("СФ1", 3), extra={self.place: 0})
+        before = self.snapshot()
+        with self.assertRaises(MergeConflict) as error:
+            self.model.upgrade()
+        self.assertEqual(len(error.exception.conflicts), 3)
+        self.assertIn("№ 1 — 12, № 2 — 15", str(error.exception))
+        self.assertIn("СФ1", str(error.exception))
+        self.assertIn("№ 1 — пусто, № 3 — 0", str(error.exception))
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.model.version, 1)
+
+    def test_merge_and_further_edits(self):
+        self.extend()
+        self.model.add_attribute("Партия", "Строка")
+        for i in (1, 2):
+            self.model.edit(("Н1", i), extra={self.place: 12, "Партия": "0012"})
+        self.model.edit(("СФ1", 1), extra={self.place: 0})
+        self.model.upgrade()
+        self.assertEqual(self.model.key(), NEW_KEY)
+        self.assertEqual(self.model.version, 2)
+        self.assertEqual(len(self.model.rows("Н1")), 2)
+        row = self.model.rows("Н1")[0]
+        self.assertEqual((row["Сумма"], row[self.place], row["Партия"]), (400, 12, "0012"))
+        self.assertEqual(self.model.rows("СФ1")[0][self.place], 0)
+        self.assertNotIn(self.place, self.model.rows("Н1", service=True)[0].keys())
+        self.model.add_attribute("Автор", "Строка")
+        self.model.edit(("Н1", "Стол", 100), quantity=1, extra={"Автор": "Иванов"})
+        self.assertEqual(self.model.rows("Н1")[0][self.place], 12)
+        self.assertEqual(self.model.rows("Н1")[0]["Автор"], "Иванов")
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.model.add_line("Н1", "Стол", 1, 100)
+        with self.assertRaises(ValueError):
+            self.model.rows("Н1", number=1)
+
+    def test_zero_and_absence(self):
+        self.model.add_attribute(self.place, "Целое число")
+        self.model.edit(("Н1", 2), extra={self.place: 0})
+        with self.assertRaises(MergeConflict):
+            self.model.upgrade()
+        self.model.edit(("Н1", 2), extra={self.place: ""})
+        self.model.upgrade()
+        self.assertIsNone(self.model.rows("Н1")[0][self.place])
+
+    def test_new_price_keeps_both_positions(self):
+        self.model.add_line("Н1", "Стол", 2, 90)
+        self.model.upgrade()
+        self.assertEqual([(r["Цена"], r["Количество"]) for r in self.model.rows("Н1")
+                          if r["Номенклатура"] == "Стол"], [(90, 2), (100, 4)])
+
+    def test_rollback_of_table_rebuild(self):
+        self.model.edit(("Н1", 1), quantity=1_000_000)
+        before = self.snapshot()
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.model.upgrade()
+        self.assertEqual(self.model.version, 1)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.db.execute("PRAGMA table_info(Свод)").fetchall(), [])
+        self.model.edit(("Н1", 1), quantity=1)
+        self.model.upgrade()
+        self.assertEqual(self.model.version, 2)
 
 
 if __name__ == "__main__":
