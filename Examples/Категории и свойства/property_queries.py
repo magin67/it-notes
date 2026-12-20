@@ -297,9 +297,11 @@ def check_query(q, dimensions):
     for field, op, rhs in q.where:
         if field not in spec:
             raise ValueError("Условия на владельца и аналитику задаются в контексте")
-        for name in (field, rhs.name) if isinstance(rhs, Column) else (field,):
-            if name in parts:
-                raise ValueError(f"«{name}» — таблица. Для отбора уточните «{parts[name][0]}»")
+        if field in parts and field not in q.fields:
+            raise ValueError(f"Добавьте «{field}» в результат или уточните «{parts[field][0]}»")
+        if isinstance(rhs, Column) and (field in parts or rhs.name in parts):
+            part = field if field in parts else rhs.name
+            raise ValueError(f"Для сравнения двух полей уточните «{parts[part][0]}»")
         if op in (EMPTY, FILLED):
             if rhs is not None:
                 raise ValueError("Для проверки заполнения не нужно значение")
@@ -459,7 +461,7 @@ class QueryBook:
             return "SELECT " + ", ".join(["NULL"] * (len(keys) + 2 * len(fields))) + " WHERE 0"
         return "VALUES " + ", ".join(records)
 
-    def _slice_sql(self, q, requested, keys, fixed, parts):
+    def _slice_sql(self, q, requested, keys, fixed, parts, filters):
         """Сначала получаем не более одной строки на ключ от каждого источника.
         Иначе две независимые табличные части дадут произведение строк.
         """
@@ -491,8 +493,15 @@ class QueryBook:
             extra = parts.get(fields[0])
             if extra:
                 selected += " ORDER BY " + names(keys + extra)
-                arrays = [f"json_group_array(json_array({names((*extra, f, state(f)))}))"
-                          f" AS {quoted(f)}" for f in fields]
+                # FILTER сохраняет ключ группы даже при пустой табличной части.
+                # Два поля одного источника могут иметь разные отборы.
+                arrays = []
+                for f in fields:
+                    items = names((*extra, f, state(f)))
+                    selection = f"json_group_array(json_array({items}))"
+                    if f in filters:
+                        selection += f" FILTER (WHERE {filters[f]})"
+                    arrays.append(f"{selection} AS {quoted(f)}")
                 selected = (f"SELECT {names(keys)}, {', '.join(arrays)} FROM ({selected}) "
                             f"GROUP BY {names(keys)}")
             ctes.append(f"{alias} AS ({selected})")
@@ -517,24 +526,27 @@ class QueryBook:
 
     def query(self, q):
         requested, keys, fixed, parts = check_query(q, self.dimensions)
-        ctes, params = self._slice_sql(q, requested, keys, fixed, parts)
-        where = []
+        where, nested, values = [], {}, {}
         for i, (field, op, rhs) in enumerate(q.where):
+            conditions = nested.setdefault(field, []) if field in parts else where
             if op == STATUS:
-                params[f"p{i}"] = rhs
-                where.append(quoted(state(field)) + f" = :p{i}")
+                values[f"p{i}"] = rhs
+                conditions.append(quoted(state(field)) + f" = :p{i}")
                 continue
             if op in (EMPTY, FILLED):
                 expr = "IS NULL" if op == EMPTY else "IS NOT NULL"
                 if op == EMPTY:
-                    where.append(quoted(state(field)) + f" NOT IN ('Коллизия', '{OUTSIDE}')")
+                    conditions.append(quoted(state(field)) + f" NOT IN ('Коллизия', '{OUTSIDE}')")
             elif isinstance(rhs, Column):
                 expr = op + " " + quoted(rhs.name)
             else:
-                params[f"p{i}"] = rhs
+                values[f"p{i}"] = rhs
                 expr = op + f" :p{i}"
-            where.append(quoted(field) + " " + expr)
+            conditions.append(quoted(field) + " " + expr)
 
+        filters = {field: " AND ".join(terms) for field, terms in nested.items()}
+        ctes, params = self._slice_sql(q, requested, keys, fixed, parts, filters)
+        params.update(values)
         if q.group_by is None:
             cols = keys + fixed + q.fields
             selection = [quoted(c) for c in cols]
@@ -561,8 +573,10 @@ class QueryBook:
 
         statement = "WITH " + ",\n".join(ctes) + "\n" + sql
         rows = tuple(unpack(row, parts) for row in self.db.execute(statement, params))
-        return Report(cols, rows, sql, {k: v for k, v in params.items() if k.startswith("p")},
-                      tuple(parts), detail_totals(q, rows, parts))
+        # В окне показываем внешний SELECT и применённые внутри среза отборы.
+        for field, condition in filters.items():
+            sql += f"\n-- Табличная часть «{field}» · FILTER (WHERE {condition})"
+        return Report(cols, rows, sql, values, tuple(parts), detail_totals(q, rows, parts))
 
 
 def render(row, field):

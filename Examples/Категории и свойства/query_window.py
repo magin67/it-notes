@@ -35,6 +35,8 @@ PRESETS = {
     "Действующие указания": Query(RULES, ANY, JULY, (ACTIVE,), ((ACTIVE, "=", 1),)),
     "Свойство без владельца": Query(SETTINGS, None, JULY, (COPIES,)),
     PARTS: Query(PRODUCTS, "Т1", JULY, (STOCK, LOT), row_dims=(STORE,), common_only=False),
+    "Партия больше 20": Query(PRODUCTS, "Т1", JULY, (STOCK, LOT), ((LOT, ">", 20),),
+                              row_dims=(STORE,), common_only=False),
 }
 
 
@@ -375,7 +377,7 @@ class QueryTab:
         if len(result.parts) == 1 and result.rows:
             field = result.parts[0]
             columns = result.rows[0][field].columns
-            if len(columns) == 2:
+            if len(columns) == 2 and any(row[field].rows for row in result.rows):
                 self.axis = columns[0]
                 label = {STORE: "Склады", METHOD: "Способы", BRANCH: "Филиалы"}[self.axis]
                 self.pivot.configure(text=label + " по колонкам")
@@ -438,7 +440,10 @@ class QueryTab:
             self.phase.configure(text="С 1 июля у организаций появляется ещё одно измерение — филиал.")
         if self.labels:
             self.phase.configure(text=f"В колонках показана табличная часть «{result.parts[0]}». "
-                                      "Прочерк означает неприменимость.")
+                                      "Прочерк означает отсутствие строки в результате.")
+        if q.where and q.where[0][0] in result.parts:
+            self.phase.configure(text=f"Отбор внутри таблицы «{q.where[0][0]}». "
+                                      "Пустая таблица сохраняет основную строку.")
         if nested and result.rows:
             self.details.pack(fill="both", expand=True)
             self.part.configure(values=result.parts,

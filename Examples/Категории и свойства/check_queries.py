@@ -254,7 +254,7 @@ class QueryTests(unittest.TestCase):
         self.assertEqual(delivery.parts, ())
         self.assertEqual([x[LOT] for x in delivery.rows], [30, 30, 50, 30])
         self.assertEqual(delivery.totals, {STOCK: 50})
-        for pred in ((LOT, ">", 5), (NORM, "<", Column(LOT)), (LOT, EMPTY, None)):
+        for pred in ((LOT, ">", Column(NORM)), (NORM, "<", Column(LOT))):
             with self.assertRaisesRegex(ValueError, "Способ"):
                 self.ask(replace(q, where=(pred,)))
         with self.assertRaisesRegex(ValueError, "группировкой"):
@@ -262,6 +262,40 @@ class QueryTests(unittest.TestCase):
         for dims in ((STORE, METHOD), (STORE, STORE), (BRANCH,)):
             with self.assertRaisesRegex(ValueError, "измерения"):
                 self.ask(replace(q, row_dims=dims))
+
+    def test_filter_inside_part_keeps_parent_keys(self):
+        q = Query(PRODUCTS, "Т1", JULY, (STOCK, LOT), ((LOT, ">", 20),))
+        r = self.ask(q)
+        self.assertEqual([(row[STORE], values(row[LOT])) for row in r.rows], [
+            ("Выставочный", [("Доставка", 30)]), ("Новый", [("Доставка", 30)]),
+            ("Северный", [("Доставка", 50)]), ("Южный", [("Доставка", 30)])])
+        self.assertEqual(r.totals, {STOCK: 50})
+        self.assertIn('FILTER (WHERE "Партия" > :p0)', r.sql)
+        self.assertEqual(r.params, {"p0": 20})
+        for common, count in ((False, 4), (True, 3)):
+            empty = self.ask(replace(q, common_only=common, where=((LOT, ">", 50),)))
+            self.assertEqual(len(empty.rows), count)
+            self.assertTrue(all(not row[LOT].rows for row in empty.rows))
+            self.assertEqual(empty.totals, r.totals)
+        # При полном контексте тот же отбор применяется к основной строке.
+        flat = self.ask(replace(q, context=((METHOD, "Самовывоз"),)))
+        self.assertEqual(flat.rows, ())
+        both = self.ask(replace(q, where=((STOCK, ">", 0), (LOT, ">", 30))))
+        self.assertEqual([row[STORE] for row in both.rows], ["Новый", "Северный"])
+        self.assertEqual([values(row[LOT]) for row in both.rows], [[], [("Доставка", 50)]])
+        self.assertEqual(both.totals, r.totals)
+
+    def test_parts_have_independent_filters_even_for_one_source(self):
+        q = Query(PRODUCTS, "Т1", JULY, (STOCK, CHANGE, LOT), row_dims=(), start="2026-06-20",
+                  where=((STOCK, ">", 10), (CHANGE, ">", 0), (LOT, STATUS, "Коллизия")))
+        row = self.ask(q).one()
+        self.assertEqual(values(row[STOCK]), [("Северный", 44)])
+        self.assertEqual(values(row[CHANGE]), [("Новый", 6)])
+        self.assertEqual(values(row[LOT]), [("Северный", "Самовывоз", None)])
+        empty = self.ask(replace(q, where=((LOT, EMPTY, None),))).one()
+        self.assertEqual(empty[LOT].rows, ())
+        self.assertEqual(len(empty[STOCK].rows), 3)
+        self.assertEqual(len(empty[CHANGE].rows), 3)
 
     def test_date_can_change_a_scalar_into_a_part(self):
         q = Query(ORGS, ANY, JULY, (ADDRESS,), row_dims=())
