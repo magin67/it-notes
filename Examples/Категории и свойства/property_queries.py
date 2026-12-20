@@ -1,0 +1,479 @@
+"""Запросы к свойствам. SQLite в памяти, 1 июня — 31 июля 2026 года.
+
+python property_queries.py
+python analytics_window.py --queries
+"""
+
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import date, timedelta
+from pathlib import Path
+import sqlite3
+
+from analytics import Delivery, day_iso
+from positions import Ledger, FIRST as OPEN_STOCK
+from team import Team
+from totals import LOG, PULSE, debt
+from universe import Universe, ANY, NORM, LOT, COPIES, PRODUCTS
+
+FIRST, LAST = "2026-06-01", "2026-07-31"
+PARTNERS, PEOPLE, ORGS = "Контрагенты", "Физические лица", "Организации"
+RULES, SETTINGS = "Указания", "Без владельца"
+OWNER, STORE, BRANCH, METHOD = "Владелец", "Склад", "Филиал", "Способ"
+DEBT, STOCK, ACTIVE, CHANGE = "Долг", "Остаток", "Актуальность", "Изменение"
+CITY, AGE, HOME, ADDRESS = "Город", "Возраст", "Город проживания", "Адрес доставки"
+OK, MISSING = "Задано", "Нет данных"
+OPS = ("=", "<>", "<", "<=", ">", ">=")
+EMPTY, FILLED, STATUS = "Нет значения", "Есть значение", "Состояние"
+
+
+@dataclass(frozen=True)
+class Field:
+    kind: str
+    source: str
+    dims: tuple = ()
+    additive: bool = False
+
+    @property
+    def numeric(self):
+        return self.kind in ("руб.", "шт.", "лет", "ед.")
+
+
+# Связь с владельцем определяет доступность, тип значения и контекст.
+# У всех свойств в этом опыте есть «На дату». Изменению нужно ещё начало периода.
+CATALOG = {
+    PARTNERS: {DEBT: Field("руб.", "balance", additive=True),
+               CITY: Field("Город", "partner"),
+               CHANGE: Field("руб.", "balance", additive=True)},
+    PEOPLE: {AGE: Field("лет", "team"), HOME: Field("Город", "team"),
+             ADDRESS: Field("Адрес", "delivery")},
+    ORGS: {ADDRESS: Field("Адрес", "delivery")},
+    PRODUCTS: {STOCK: Field("шт.", "balance", (STORE,), True),
+               NORM: Field("шт.", "rule", (STORE,)),
+               LOT: Field("шт.", "rule", (STORE, METHOD)),
+               CHANGE: Field("шт.", "balance", (STORE,), True)},
+    RULES: {ACTIVE: Field("ед.", "balance", additive=True),
+            CHANGE: Field("ед.", "balance", additive=True)},
+    SETTINGS: {COPIES: Field("шт.", "rule")},
+}
+RESOURCES = {PARTNERS: DEBT, PRODUCTS: STOCK, RULES: ACTIVE}
+
+
+@dataclass(frozen=True)
+class Column:
+    """Сравнение со значением другого свойства в той же строке."""
+    name: str
+
+
+@dataclass(frozen=True)
+class Query:
+    category: str
+    owner: str | None           # ANY явно перечисляет владельцев. None — без владельца.
+    day: str
+    fields: tuple[str, ...]
+    where: tuple = ()           # Условия (свойство, операция, число / текст / Column).
+    context: tuple = ()         # Пары (измерение, значение). Пропущенное измерение раскрывается.
+    start: str | None = None    # Обе даты периода включены.
+    group_by: tuple | None = None  # () — один итог, None — без группировки.
+
+
+@dataclass(frozen=True)
+class Report:
+    columns: tuple
+    rows: tuple
+    sql: str
+    params: dict
+
+    def one(self):
+        if len(self.rows) != 1:
+            raise ValueError(f"Ожидалась одна строка, получено {len(self.rows)}")
+        return self.rows[0]
+
+
+def check_date(value):
+    if not FIRST <= day_iso(value) <= LAST:
+        raise ValueError("В опыте доступны даты с 1 июня по 31 июля 2026 года")
+    return value
+
+
+# Берём тот же набор рядов сразу на две границы. Если начало не запрошено,
+# вторая дата отсутствует. Неполный интервал дочитываем после исправленного итога.
+CUT = """
+    SELECT b.owner, b.store, d.day,
+           b.corrected + coalesce((
+               SELECT sum(m.amount) FROM movement m
+               WHERE m.series=b.id AND m.day>b.day AND m.day<=d.day
+           ),0) AS value
+    FROM dates d JOIN checkpoints b ON b.day=(
+        SELECT max(day) FROM edge WHERE day<=d.day
+    ) WHERE b.resource=:resource
+"""
+DIRECT = """
+    SELECT s.owner, s.store, d.day,
+           s.opening + coalesce((
+               SELECT sum(m.amount) FROM movement m
+               WHERE m.series=s.id AND m.day<=d.day
+           ),0) AS value
+    FROM dates d CROSS JOIN series s WHERE s.resource=:resource
+"""
+BALANCES = """
+    WITH dates(day) AS (SELECT :day UNION ALL SELECT :before WHERE :before IS NOT NULL),
+    cuts AS ({cut})
+    SELECT owner, store,
+           max(CASE WHEN day=:day THEN value END) AS amount,
+           max(CASE WHEN day=:day THEN value END) -
+           max(CASE WHEN day=:before THEN value END) AS change
+    FROM cuts GROUP BY owner, store
+"""
+
+
+class Register:
+    """Ряды трёх ресурсов. Входящий остаток плюс движения с начала опыта."""
+
+    def __init__(self, db, rules, method):
+        if method not in (LOG, PULSE):
+            raise ValueError("Для сверки выберите журнал или амплитуды")
+        self.db = db
+        self.sql = BALANCES.format(cut=CUT if method == PULSE else DIRECT)
+        db.executescript(Path(__file__).with_suffix(".sql").read_text(encoding="utf-8"))
+        with db, closing(debt()) as sample, closing(Ledger()) as ledger:
+            for day, amount in sample.db.execute("SELECT day, amount FROM movement"):
+                self._add(DEBT, "РиК", "", f"2026-06-{day:02d}", amount)
+            self._add(DEBT, "Маяк", "", "2026-06-05", 60)
+            self._add(DEBT, "Луч", "", "2026-06-10", 50)
+            self._stock(ledger)
+            self._activity(rules)
+            db.execute("""
+                INSERT INTO summary
+                SELECT s.id, e.day, s.opening + coalesce((
+                    SELECT sum(m.amount) FROM movement m
+                    WHERE m.series=s.id AND m.day<=e.day
+                ),0) FROM series s CROSS JOIN edge e
+            """)
+
+    def _stock(self, ledger):
+        # В опыт попадают все допустимые сочетания, в том числе без движений.
+        for r in ledger.report(OPEN_STOCK):
+            if r["Счёт"] == "Запасы":
+                self.db.execute("INSERT INTO series(resource,owner,store,opening) VALUES(?,?,?,?)",
+                                (STOCK, r["Товар"], r["Склад"], r["Входящий"]))
+        for day, product, store, amount in ledger.db.execute("""
+                SELECT д.День, п.Товар, п.Склад, д.Дт-д.Кт
+                FROM Движения д JOIN Позиции п ON п.Номер=д.Позиция WHERE п.Счёт='Запасы'
+        """):
+            self._add(STOCK, product, store, day, amount)
+
+    def _activity(self, rules):
+        # У каждого указания свой ряд. Совпадение периода ещё не означает выбора правила.
+        for code, start, end in rules.db.execute("""
+                SELECT Код, Начало, Конец FROM Сроки
+                WHERE Свойство='Норма' AND Действует=1 ORDER BY Код
+        """):
+            owner = f"Р{code}"
+            self.db.execute("INSERT INTO series(resource,owner,store,opening) VALUES(?,?,'',0)",
+                            (ACTIVE, owner))
+            self._add(ACTIVE, owner, "", start, 1)
+            if end:
+                self._add(ACTIVE, owner, "", end, -1)
+
+    def _add(self, resource, owner, store, day, amount):
+        row = self.db.execute("SELECT id FROM series WHERE resource=? AND owner=? AND store=?",
+                              (resource, owner, store)).fetchone()
+        if row is None:
+            raise ValueError("Нет такого ряда движений")
+        self.db.execute("INSERT INTO movement VALUES(?,?,?)", (row[0], day, amount))
+        return row[0]
+
+    def _pulse(self, series, edge, amount):
+        self.db.execute("""
+            INSERT INTO amplitude VALUES(?,?,?)
+            ON CONFLICT(series,day) DO UPDATE SET amount=amount+excluded.amount
+        """, (series, edge, amount))
+
+    def post(self, resource, owner, day, amount, store=""):
+        """Изменяем журнал, последний итог и пару амплитуд в одной транзакции."""
+        check_date(day)
+        if type(amount) is not int or (resource == STOCK and day < OPEN_STOCK):
+            raise ValueError("Проверьте день и целую величину движения")
+        with self.db:
+            key = self._add(resource, owner, store, day, amount)
+            self.db.execute("UPDATE summary SET amount=amount+? WHERE series=? AND day=?",
+                            (amount, key, LAST))
+            edge = self.db.execute("SELECT min(day) FROM edge WHERE day>=?", (day,)).fetchone()[0]
+            if edge != LAST and amount:
+                self._pulse(key, edge, amount)
+                self._pulse(key, LAST, -amount)
+
+    def settle(self, day):
+        """Пересчитать одну границу для всех рядов, не меняя результата запросов."""
+        check_date(day)
+        with self.db:
+            row = self.db.execute("SELECT min(day) FROM edge WHERE day>?", (day,)).fetchone()
+            if not row[0] or not self.db.execute("SELECT 1 FROM edge WHERE day=?", (day,)).fetchone():
+                raise ValueError("Нужна внутренняя граница хранения итогов")
+            shifts = self.db.execute("""
+                SELECT series, sum(amount) FROM amplitude WHERE day<=?
+                GROUP BY series HAVING sum(amount)<>0
+            """, (day,)).fetchall()
+            for key, shift in shifts:
+                self.db.execute("UPDATE summary SET amount=amount+? WHERE series=? AND day=?",
+                                (shift, key, day))
+                self._pulse(key, day, -shift)
+                self._pulse(key, row[0], shift)
+
+
+def dims(category, field, day):
+    if (category, field) == (ORGS, ADDRESS) and day >= "2026-07-01":
+        return (BRANCH,)
+    return CATALOG[category][field].dims
+
+
+def state(field):
+    return "Состояние · " + field
+
+
+def quoted(name):
+    # Названия проверены по каталогу. Значения всегда отдельно в параметрах.
+    return '"' + name.replace('"', '""') + '"'
+
+
+def check_query(q):
+    if q.category not in CATALOG or not q.fields or len(set(q.fields)) != len(q.fields):
+        raise ValueError("Укажите владельца и неповторяющиеся свойства")
+    if (q.owner is None) != (q.category == SETTINGS) or q.owner == "":
+        raise ValueError("Владелец не указан. Для всех владельцев выберите *")
+    check_date(q.day)
+    spec = CATALOG[q.category]
+    needed = list(q.fields)
+    for field, op, rhs in q.where:
+        needed.append(field)
+        if isinstance(rhs, Column):
+            needed.append(rhs.name)
+    needed = tuple(dict.fromkeys(needed + list(q.group_by or ())))
+    context = dict(q.context)
+    if len(context) != len(q.context):
+        raise ValueError("Одно измерение контекста указано дважды")
+    if any(f not in spec and f not in (OWNER, STORE, BRANCH, METHOD) for f in needed):
+        raise ValueError("Есть свойство, неприменимое к этому владельцу")
+    requested = tuple(f for f in needed if f in spec)
+    if any(f not in spec for f in q.fields):
+        raise ValueError("В списке результата укажите свойства")
+    if CHANGE in requested:
+        if q.start is None or check_date(q.start) > q.day:
+            raise ValueError("Укажите начало периода не позже его конца")
+    elif q.start is not None:
+        raise ValueError("Начало периода применяется только к изменению")
+    if STOCK in requested or (q.category == PRODUCTS and CHANGE in requested):
+        if (q.start or q.day) < OPEN_STOCK:
+            raise ValueError("Запасы в этом опыте известны с 20 июня")
+    layouts = [dims(q.category, field, q.day) for field in requested]
+    keys = tuple(dict.fromkeys(k for layout in layouts for k in layout))
+    if any(not isinstance(value, str) or not value for value in context.values()):
+        raise ValueError("Укажите значение измерения или *")
+    if set(context) - set(keys) or any(f not in requested + (OWNER,) + keys for f in needed):
+        raise ValueError("В контексте этого обращения нет такого измерения")
+    for layout in layouts:
+        for key in keys:
+            if key not in layout and context.get(key, ANY) == ANY:
+                raise ValueError(f"Уточните «{key}», иначе значения в отчёте повторятся")
+    for field, op, rhs in q.where:
+        if field not in spec:
+            raise ValueError("Условия на владельца и аналитику задаются в контексте")
+        if op in (EMPTY, FILLED):
+            if rhs is not None:
+                raise ValueError("Для проверки заполнения не нужно значение")
+        elif op == STATUS:
+            if not isinstance(rhs, str):
+                raise ValueError("Нужно название состояния")
+        elif op not in OPS:
+            raise ValueError("Неизвестная операция сравнения")
+        elif isinstance(rhs, Column):
+            if rhs.name not in spec or spec[field].kind != spec[rhs.name].kind:
+                raise ValueError("Для сравнения нужны свойства одного типа значения")
+        elif not (type(rhs) is int if spec[field].numeric else isinstance(rhs, str)):
+            raise ValueError(f"Проверьте тип значения поля «{field}»")
+    if q.group_by is not None:
+        if len(set(q.group_by)) != len(q.group_by) or set(q.fields) & set(q.group_by):
+            raise ValueError("Проверьте поля группировки")
+        if any(not spec[f].additive for f in q.fields):
+            raise ValueError("Суммировать можно только накопительные ресурсы")
+    return requested, keys, context
+
+
+class QueryBook:
+    """Независимый учебный набор. Один вызов источника на срез, а не на владельца."""
+
+    def __init__(self, method=PULSE):
+        self.db = sqlite3.connect(":memory:")
+        self.db.row_factory = sqlite3.Row
+        self.team = Team()
+        self.delivery = Delivery()
+        self.rules = Universe()
+        with self.delivery.db:
+            self.delivery.db.executemany("INSERT INTO Владельцы VALUES (?,?)",
+                                         [(p, PEOPLE) for p in ("Ф3", "Ф4")])
+        self.register = Register(self.db, self.rules, method)
+
+    def close(self):
+        for source in (self.team, self.delivery, self.rules, self.db):
+            source.close()
+
+    def _slice(self, q, source, fields):
+        """Другие опыты имеют собственные базы. Они выдают готовый срез по всем
+        допустимым ключам, включая ключи с неизвестным значением.
+        """
+        if source == "team":
+            for r in self.team.report(q.day):
+                values = {AGE: r["years"], HOME: r["city"]}
+                yield (r["id"],), tuple(values[f] for f in fields), None
+        elif source == "delivery":
+            categories = self.delivery.labels("Владельцы")
+            for r in self.delivery.report(q.day):
+                owner = r["Владелец"]
+                if categories[owner] == q.category:
+                    key = (owner, r["Филиал"]) if r["Филиал"] else (owner,)
+                    yield key, (r["Адрес"],), None
+        else:
+            prop = fields[0]
+            who = None if prop == COPIES else ANY
+            for r in self.rules.report(q.day, who, prop):
+                key = (r.owner,) + tuple(x for x in (r.warehouse, r.method) if x is not None)
+                yield key, (r.value,), (r.status,)
+
+    def _relation(self, q, source, fields, keys, alias, params):
+        if source == "balance":
+            params["resource"] = resource = RESOURCES[q.category]
+            params["day"] = q.day
+            params["before"] = ((date.fromisoformat(q.start) - timedelta(days=1)).isoformat()
+                                if q.start else None)
+            names = ["owner", "store"] if STORE in keys else ["owner"]
+            names.extend("amount" if f == resource else "change" for f in fields)
+            names.extend("'Задано'" for _ in fields)
+            return "SELECT " + ", ".join(names) + " FROM (" + self.register.sql + ")"
+        if source == "partner":
+            return "SELECT name, city, 'Задано' FROM partner"
+
+        # Только для небольших срезов из соседних примеров. В запрос передаются
+        # значения, не выражения SQL. Действия над результатом выполняет SQLite.
+        records, seen = [], set()
+        for key, values, statuses in self._slice(q, source, fields):
+            if key in seen or len(key) != len(keys):
+                raise ValueError("Источник нарушил однозначность полного ключа")
+            seen.add(key)
+            statuses = statuses or tuple(MISSING if v is None else OK for v in values)
+            marks = []
+            for v in (*key, *values, *statuses):
+                name = f"{alias}_{len(params)}"
+                params[name] = v
+                marks.append(":" + name)
+            records.append("(" + ", ".join(marks) + ")")
+        if not records:
+            return "SELECT " + ", ".join(["NULL"] * (len(keys) + 2 * len(fields))) + " WHERE 0"
+        return "VALUES " + ", ".join(records)
+
+    def query(self, q):
+        """Строим параметризованные отношения с одинаковой формой ответа.
+        Ключи задают область применимости, NULL в значении сохраняет строку.
+        """
+        requested, dims_used, context = check_query(q)
+        keys = (OWNER, *dims_used)
+        sources = {}
+        for f in requested:
+            source = CATALOG[q.category][f].source
+            layout = dims(q.category, f, q.day)
+            sources.setdefault((source, layout), []).append(f)
+
+        ctes, tables, params = [], [], {}
+        for i, ((source, layout), fields) in enumerate(sources.items()):
+            alias = f"s{i}"
+            cols = (OWNER, *layout, *fields, *map(state, fields))
+            body = self._relation(q, source, fields, (OWNER, *layout), alias, params)
+            ctes.append(f"{alias}(" + ", ".join(map(quoted, cols)) + f") AS ({body})")
+            tables.append(alias)
+        # Общие имена у срезов — только Владелец и общие измерения контекста.
+        # Нужна область, где допустимы все запрошенные свойства.
+        relation = " NATURAL JOIN ".join(tables)
+        ctes.append(f"поля AS (SELECT * FROM {relation})")
+        scope = []
+        if q.owner != ANY:
+            params["owner"] = q.owner
+            scope.append('"Владелец" IS :owner')
+        for k, v in context.items():
+            if v != ANY:
+                params[k] = v
+                scope.append(quoted(k) + " = :" + k)
+        body = "SELECT * FROM поля" + (" WHERE " + " AND ".join(scope) if scope else "")
+        ctes.append(f"{quoted(q.category)} AS ({body})")
+        where = []
+        for i, (field, op, rhs) in enumerate(q.where):
+            if op == STATUS:
+                params[f"p{i}"] = rhs
+                where.append(quoted(state(field)) + f" = :p{i}")
+                continue
+            if op in (EMPTY, FILLED):
+                expr = "IS NULL" if op == EMPTY else "IS NOT NULL"
+                if op == EMPTY:
+                    where.append(quoted(state(field)) + " <> 'Коллизия'")
+            elif isinstance(rhs, Column):
+                expr = op + " " + quoted(rhs.name)
+            else:
+                params[f"p{i}"] = rhs
+                expr = op + f" :p{i}"
+            where.append(quoted(field) + " " + expr)
+
+        if q.group_by is None:
+            cols = keys + q.fields
+            selection = [quoted(c) for c in cols + tuple(map(state, q.fields))]
+            order = keys
+        else:
+            cols = q.group_by + q.fields + ("Строк",)
+            selection = [quoted(c) for c in q.group_by]
+            for f in q.fields:
+                name = quoted(f)
+                # Не выдаём частичную сумму за полный ответ.
+                selection.append(f"CASE WHEN count({name})=count(*) THEN sum({name}) END AS {name}")
+            selection.append('count(*) AS "Строк"')
+            order = q.group_by
+        sql = "SELECT " + ", ".join(selection) + "\nFROM " + quoted(q.category)
+        if where:
+            sql += "\nWHERE " + " AND ".join(where)
+        sort = ", ".join(map(quoted, order))
+        if q.group_by:
+            sql += "\nGROUP BY " + sort
+        if sort:
+            sql += "\nORDER BY " + sort
+
+        statement = "WITH " + ",\n".join(ctes) + "\n" + sql
+        rows = tuple(self.db.execute(statement, params))
+        return Report(cols, rows, sql, {k: v for k, v in params.items() if k.startswith("p")})
+
+
+def render(row, field):
+    if row[field] is not None:
+        return str(row[field])
+    if field == OWNER:
+        return "Без владельца"
+    return row[state(field)] if state(field) in row.keys() else "Нет данных"
+
+
+if __name__ == "__main__":
+    with closing(QueryBook()) as book:
+        debtors = Query(PARTNERS, ANY, "2026-06-10", (DEBT,), where=((DEBT, ">", 50),))
+        for phase in ("До оплаты", "После оплаты", "После пересчёта"):
+            if phase == "После оплаты":
+                book.register.post(DEBT, "РиК", "2026-06-07", -30)
+            elif phase == "После пересчёта":
+                book.register.settle("2026-06-10")
+            result = book.query(debtors)
+            print(phase, [(r[OWNER], r[DEBT]) for r in result.rows])
+        for query in (
+            Query(PEOPLE, ANY, "2026-07-01", (AGE, HOME, ADDRESS)),
+            Query(ORGS, ANY, "2026-07-01", (ADDRESS,)),
+            Query(PRODUCTS, ANY, "2026-07-01", (STOCK, NORM),
+                  where=((STOCK, "<", Column(NORM)),)),
+            Query(RULES, ANY, "2026-07-01", (ACTIVE,), where=((ACTIVE, "=", 1),)),
+        ):
+            result = book.query(query)
+            print(query.category, "·", *result.columns)
+            for row in result.rows:
+                print(*(render(row, f) for f in result.columns))
