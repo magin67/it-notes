@@ -222,12 +222,6 @@ class Register:
                 self._pulse(key, row[0], shift)
 
 
-def dims(category, field, day):
-    if (category, field) == (ORGS, ADDRESS) and day >= "2026-07-01":
-        return (BRANCH,)
-    return CATALOG[category][field].dims
-
-
 def state(field):
     return "Состояние · " + field
 
@@ -237,7 +231,7 @@ def quoted(name):
     return '"' + name.replace('"', '""') + '"'
 
 
-def check_query(q):
+def check_query(q, dimensions):
     if q.category not in CATALOG or not q.fields or len(set(q.fields)) != len(q.fields):
         raise ValueError("Укажите владельца и неповторяющиеся свойства")
     if (q.owner is None) != (q.category == SETTINGS) or q.owner == "":
@@ -266,7 +260,7 @@ def check_query(q):
     if STOCK in requested or (q.category == PRODUCTS and CHANGE in requested):
         if (q.start or q.day) < OPEN_STOCK:
             raise ValueError("Запасы в этом опыте известны с 20 июня")
-    layouts = [dims(q.category, field, q.day) for field in requested]
+    layouts = [dimensions(q.category, field, q.day) for field in requested]
     keys = tuple(dict.fromkeys(k for layout in layouts for k in layout))
     if any(not isinstance(value, str) or not value for value in context.values()):
         raise ValueError("Укажите значение измерения или *")
@@ -295,13 +289,15 @@ def check_query(q):
     if q.group_by is not None:
         if len(set(q.group_by)) != len(q.group_by) or set(q.fields) & set(q.group_by):
             raise ValueError("Проверьте поля группировки")
+        if set(q.group_by) - {OWNER, CITY, *keys}:
+            raise ValueError("Группировать можно по владельцу, городу и измерениям")
         if any(not spec[f].additive for f in q.fields):
             raise ValueError("Суммировать можно только накопительные ресурсы")
     return requested, keys, context
 
 
 class QueryBook:
-    """Независимый учебный набор. Один вызов источника на срез, а не на владельца."""
+    """Независимый учебный набор. Один вызов источника на весь срез."""
 
     def __init__(self, method=PULSE):
         self.db = sqlite3.connect(":memory:")
@@ -317,6 +313,40 @@ class QueryBook:
     def close(self):
         for source in (self.team, self.delivery, self.rules, self.db):
             source.close()
+
+    def dimensions(self, category, field, day):
+        spec = CATALOG[category][field]
+        if spec.source == "delivery":
+            # То же датированное назначение, по которому получает адрес опыт 9.
+            row = self.delivery.db.execute("""
+                SELECT Состав FROM Назначения WHERE Категория=? AND Свойство='С3'
+                AND Начало<=? ORDER BY Начало DESC LIMIT 1
+            """, (category, day)).fetchone()
+            if row is None:
+                raise ValueError("У этого владельца пока нет свойства «Адрес доставки»")
+            return (BRANCH,) if row[0] == "Филиал, Дата" else ()
+        return spec.dims
+
+    def owners(self, category):
+        if category in (PEOPLE, ORGS):
+            return [k for k, v in self.delivery.labels("Владельцы").items() if v == category]
+        if category == SETTINGS:
+            return [SETTINGS]
+        if category == PRODUCTS:
+            return [r[0] for r in self.rules.db.execute(
+                "SELECT DISTINCT Владелец FROM Назначения WHERE Владелец<>'' ORDER BY Владелец")]
+        return [r[0] for r in self.db.execute(
+            "SELECT DISTINCT owner FROM series WHERE resource=? ORDER BY owner", (RESOURCES[category],))]
+
+    def options(self, key, day):
+        if key == STORE:
+            return self.rules.stores(day)
+        if key == METHOD:
+            return self.rules.methods()
+        if key == BRANCH:
+            return [r[0] for r in self.delivery.db.execute(
+                "SELECT DISTINCT Филиал FROM Филиалы ORDER BY Филиал")]
+        raise ValueError("Неизвестное измерение")
 
     def _slice(self, q, source, fields):
         """Другие опыты имеют собственные базы. Они выдают готовый срез по всем
@@ -342,7 +372,8 @@ class QueryBook:
 
     def _relation(self, q, source, fields, keys, alias, params):
         if source == "balance":
-            params["resource"] = resource = RESOURCES[q.category]
+            resource = RESOURCES[q.category]
+            params["resource"] = resource
             params["day"] = q.day
             params["before"] = ((date.fromisoformat(q.start) - timedelta(days=1)).isoformat()
                                 if q.start else None)
@@ -375,25 +406,28 @@ class QueryBook:
         """Строим параметризованные отношения с одинаковой формой ответа.
         Ключи задают область применимости, NULL в значении сохраняет строку.
         """
-        requested, dims_used, context = check_query(q)
+        requested, dims_used, context = check_query(q, self.dimensions)
         keys = (OWNER, *dims_used)
         sources = {}
         for f in requested:
             source = CATALOG[q.category][f].source
-            layout = dims(q.category, f, q.day)
+            layout = self.dimensions(q.category, f, q.day)
             sources.setdefault((source, layout), []).append(f)
 
-        ctes, tables, params = [], [], {}
+        ctes, params = [], {}
+        relation, joined = "", set()
         for i, ((source, layout), fields) in enumerate(sources.items()):
             alias = f"s{i}"
             cols = (OWNER, *layout, *fields, *map(state, fields))
             body = self._relation(q, source, fields, (OWNER, *layout), alias, params)
             ctes.append(f"{alias}(" + ", ".join(map(quoted, cols)) + f") AS ({body})")
-            tables.append(alias)
-        # Общие имена у срезов — только Владелец и общие измерения контекста.
-        # Нужна область, где допустимы все запрошенные свойства.
-        relation = " NATURAL JOIN ".join(tables)
-        ctes.append(f"поля AS (SELECT * FROM {relation})")
+            # Нужна область, где допустимы все запрошенные свойства.
+            if relation:
+                common = ", ".join(quoted(k) for k in (OWNER, *layout) if k in joined)
+                relation += f" JOIN {alias} USING ({common})"
+            else:
+                relation = alias
+            joined.update((OWNER, *layout))
         scope = []
         if q.owner != ANY:
             params["owner"] = q.owner
@@ -402,7 +436,7 @@ class QueryBook:
             if v != ANY:
                 params[k] = v
                 scope.append(quoted(k) + " = :" + k)
-        body = "SELECT * FROM поля" + (" WHERE " + " AND ".join(scope) if scope else "")
+        body = f"SELECT * FROM {relation}" + (" WHERE " + " AND ".join(scope) if scope else "")
         ctes.append(f"{quoted(q.category)} AS ({body})")
         where = []
         for i, (field, op, rhs) in enumerate(q.where):

@@ -12,6 +12,7 @@ from analytics import Delivery, ALL, START, source
 from classification import AGE, DAYS, LIST, Classification
 import compare_totals as bench
 from demo_ui import configure
+from query_window import QueryTab
 from positions import Ledger, FIRST, NEXT, label, number, ref
 from temporal import AS_OF, STOCK_DAYS, Temporal
 from totals import PULSE, PULSE_TREE, TREE, debt
@@ -1076,6 +1077,7 @@ class AnalyticsWindow:
         self.temporal = TemporalTab(self.book, bold)
         self.transfer = TransferTab(self.book, bold)
         self.totals = TotalsTab(self.book, bold)
+        self.queries = QueryTab(self.book)
         root.protocol("WM_DELETE_WINDOW", self.close)
 
     def close(self):
@@ -1088,6 +1090,7 @@ class AnalyticsWindow:
         self.totals.model.close()
         self.totals.tree.close()
         self.totals.pulse_tree.close()
+        self.queries.model.close()
         self.root.destroy()
 
 
@@ -1101,6 +1104,7 @@ if __name__ == "__main__":
     start.add_argument("--temporal", action="store_true", help="сразу открыть опыт 13")
     start.add_argument("--transfer", action="store_true", help="сразу открыть опыт 14")
     start.add_argument("--totals", action="store_true", help="сразу открыть опыт 15")
+    start.add_argument("--queries", action="store_true", help="сразу открыть запросы к свойствам")
     options = parser.parse_args()
     root = tk.Tk()
     app = AnalyticsWindow(root)
@@ -1114,6 +1118,8 @@ if __name__ == "__main__":
         app.book.select(5)
     elif options.totals:
         app.book.select(6)
+    elif options.queries:
+        app.book.select(7)
     root.update_idletasks()
     root.minsize(root.winfo_reqwidth(), root.winfo_reqheight())
     root.mainloop()
