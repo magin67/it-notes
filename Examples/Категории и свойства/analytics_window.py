@@ -1,15 +1,20 @@
 """Опыты второй части о категориях и свойствах. Учебные базы в памяти независимы."""
 
 from datetime import date
+from queue import Empty, Queue
+from statistics import median
+from threading import Thread
 import sqlite3
 import tkinter as tk
 from tkinter import font, ttk
 
 from analytics import Delivery, ALL, START, source
 from classification import AGE, DAYS, LIST, Classification
+import compare_totals as bench
 from demo_ui import configure
 from positions import Ledger, FIRST, NEXT, label, number, ref
 from temporal import AS_OF, STOCK_DAYS, Temporal
+from totals import debt
 from transfer import AUGUST, DOCS, JULY, JUNE, PAYMENT, Transfer
 from universe import (ANY, COPIES, DEFAULT_POLICY, LOT, METHOD, NORM, NO_PRIORITY,
                       ORDER, PRODUCTS, STORE, WEIGHTS, Policy, Universe)
@@ -868,6 +873,132 @@ class TransferTab:
             notice(self.status, "Перенос выполнен. Сравните остатки до и после оплаты по Д17.")
 
 
+class TotalsTab:
+    def __init__(self, book, bold):
+        frame = ttk.Frame(book, padding=(14, 8))
+        book.add(frame, text="  15. Итоги  ")
+        self.model = debt()
+        edit = bar(frame)
+        ttk.Label(edit, text="Долг РиК", style="Strong.TLabel").pack(side="left", padx=(0, 12))
+        self.early = ttk.Button(edit, text="7-е · −30", command=lambda: self.post(7, -30))
+        self.extra = ttk.Button(edit, text="15-е · +5", command=lambda: self.post(15, 5))
+        self.recalc = ttk.Button(edit, command=self.settle)
+        for button in (self.early, self.extra, self.recalc):
+            button.pack(side="left", padx=(0, 8))
+        ttk.Button(edit, text="Сбросить опыт", command=self.reset).pack(side="right")
+        self.rows = table(frame, [
+            ("Граница", "25-е"), ("Оборот", ""), ("Хранимый итог", ""),
+            ("Амплитуда", ""), ("Поправка", ""), ("Остаток", ""),
+        ], 4, bold)
+        read = bar(frame)
+        ttk.Label(read, text="На дату").pack(side="left")
+        self.day = combo(read, [f"{i}-е" for i in range(1, 26)], 6, self.show_balance)
+        self.day.current(7)
+        self.answer = ttk.Label(read, style="Strong.TLabel")
+        self.answer.pack(side="left")
+        self.refresh()
+
+        ttk.Separator(frame).pack(fill="x", pady=6)
+        controls = bar(frame)
+        ttk.Label(controls, text="Вставки задним числом", style="Strong.TLabel").pack(side="left")
+        self.case = combo(controls, list(bench.CASES.values()), 15, self.clear)
+        self.case.current(1)
+        ttk.Label(controls, text="Записей").pack(side="left")
+        self.size = combo(controls, [12, bench.EDITS, 2400], 6, self.clear)
+        self.size.current(1)
+        ttk.Label(controls, text="Шаг, дней").pack(side="left")
+        self.step = combo(controls, [7, bench.STEP, 90], 5, self.clear)
+        self.step.current(1)
+        self.measure = ttk.Button(controls, text="Сравнить", command=self.start, style="Go.TButton")
+        self.measure.pack(side="right")
+        self.status = ttk.Label(frame, style="Hint.TLabel")
+        self.status.pack(anchor="w", pady=2)
+        self.timings = table(frame, [
+            ("Способ", "Остатки на границах"), ("Запись, мкс", ""), ("На дату, мкс", ""),
+            ("За 90 дней, мкс", ""), ("Правок итогов", ""),
+        ], 6, bold)
+        self.clear()
+
+    def post(self, day, amount):
+        self.model.post([(day, amount)])
+        (self.early if day == 7 else self.extra).configure(state="disabled")
+        self.refresh()
+
+    def settle(self):
+        self.model.settle(self.next_edge)
+        self.refresh()
+
+    def reset(self):
+        self.model.close()
+        self.model = debt()
+        self.early.configure(state="normal")
+        self.extra.configure(state="normal")
+        self.day.current(7)
+        self.refresh()
+
+    def refresh(self):
+        self.rows.delete(*self.rows.get_children())
+        data = self.model.trace()
+        for day, flow, base, impulse, shift, result in data:
+            self.rows.insert("", "end", values=(f"{day}-е", flow, base, impulse, shift, result),
+                             tags=("total",) if shift else ())
+        self.next_edge = next((r[0] for r in data if r[4]), None)
+        self.recalc.configure(text=f"Пересчитать {self.next_edge}-е" if self.next_edge else "Пересчитать итог",
+                              state="normal" if self.next_edge else "disabled")
+        self.show_balance()
+
+    def show_balance(self):
+        amount = self.model.balance(self.day.current() + 1)
+        change = self.model.turnover(10, 25)
+        self.answer.configure(text=f"Остаток   {amount}       ·       Изменение с конца 10-го по 25-е   {change:+}")
+
+    def clear(self):
+        self.timings.delete(*self.timings.get_children())
+        for method in bench.METHODS:
+            self.timings.insert("", "end", values=(method, "—", "—", "—", "—"))
+        notice(self.status, "Отдельный журнал · 43 200 движений. Правки итогов считаем за весь пакет.")
+
+    def start(self):
+        case = tuple(bench.CASES)[self.case.current()]
+        size, step = int(self.size.get()), int(self.step.get())
+        self.clear()
+        for widget in (self.case, self.size, self.step, self.measure):
+            widget.configure(state="disabled")
+        notice(self.status, "Сравниваем шесть способов на копиях журнала. Проверяем каждый ответ…")
+        # Рабочий поток создаёт собственные соединения SQLite и не обращается к Tk.
+        replies = Queue()
+
+        def run():
+            try:
+                replies.put(bench.compare(case, edits=size, step=step))
+            except Exception as error:
+                replies.put(error)
+
+        Thread(target=run, daemon=True).start()
+        self.status.after(100, self.poll, replies)
+
+    def poll(self, replies):
+        try:
+            result = replies.get_nowait()
+        except Empty:
+            self.status.after(100, self.poll, replies)
+            return
+        for widget in (self.case, self.size, self.step):
+            widget.configure(state="readonly")
+        self.measure.configure(state="normal")
+        if isinstance(result, Exception):
+            notice(self.status, str(result), True)
+            return
+        self.timings.delete(*self.timings.get_children())
+        for i, row in enumerate(result):
+            values = [f"{median(times):.2f}".replace(".", ",") for times in
+                      (row.writes, row.balances, row.turnovers)]
+            self.timings.insert("", "end", values=(row.method, *values, number(row.updates)),
+                                tags=("odd",) if i % 2 else ())
+        notice(self.status, f"Ответы совпали · медиана {bench.RUNS} прогонов, мкс на операцию. "
+               "Правки итогов за весь пакет.")
+
+
 class AnalyticsWindow:
     def __init__(self, root):
         self.root = root
@@ -887,6 +1018,7 @@ class AnalyticsWindow:
         self.classification = ClassificationTab(self.book, bold)
         self.temporal = TemporalTab(self.book, bold)
         self.transfer = TransferTab(self.book, bold)
+        self.totals = TotalsTab(self.book, bold)
         root.protocol("WM_DELETE_WINDOW", self.close)
 
     def close(self):
@@ -896,6 +1028,7 @@ class AnalyticsWindow:
         self.classification.model.close()
         self.temporal.model.close()
         self.transfer.model.close()
+        self.totals.model.close()
         self.root.destroy()
 
 
@@ -908,6 +1041,7 @@ if __name__ == "__main__":
     start.add_argument("--classification", action="store_true", help="сразу открыть опыт 12")
     start.add_argument("--temporal", action="store_true", help="сразу открыть опыт 13")
     start.add_argument("--transfer", action="store_true", help="сразу открыть опыт 14")
+    start.add_argument("--totals", action="store_true", help="сразу открыть опыт 15")
     options = parser.parse_args()
     root = tk.Tk()
     app = AnalyticsWindow(root)
@@ -919,6 +1053,8 @@ if __name__ == "__main__":
         app.book.select(4)
     elif options.transfer:
         app.book.select(5)
+    elif options.totals:
+        app.book.select(6)
     root.update_idletasks()
     root.minsize(root.winfo_reqwidth(), root.winfo_reqheight())
     root.mainloop()
