@@ -10,6 +10,15 @@ sorting-spec: |-
   /folders
     < a-z
 
+  target-folder: content/ru/Категории и свойства
+  /:files
+    < a-z by-metadata: order
+  /folders Часть I. От регистра к предметной области
+  /folders Часть II. Как получить значение
+  /folders Приложения
+  /folders
+    < a-z
+
   target-folder: content/ru/...
   /:files
     < a-z by-metadata: order
