@@ -1,4 +1,4 @@
-"""Две задачи о составе аналитики. У каждой вкладки своя база в памяти."""
+"""Опыты второй части о категориях и свойствах. У каждой вкладки своя база в памяти."""
 
 from datetime import date
 import sqlite3
@@ -8,6 +8,7 @@ from tkinter import font, ttk
 from analytics import Delivery, ALL, START, source
 from demo_ui import configure
 from positions import Ledger, FIRST, NEXT, label, number, ref
+from universe import ANY, COPIES, LOT, NORM, Universe
 
 DELIVERY_DAYS = ("2026-06-30", START, "2026-07-02", "2026-07-03")
 LEDGER_DAYS = (FIRST, NEXT, "2026-06-22", "2026-06-23")
@@ -256,6 +257,182 @@ class PositionTab:
         notice(self.status, f"Дебет {ref(dr)}    ·    Кредит {ref(cr)}    ·    {number(qty)}    ·    {display(self.day)}")
 
 
+RULE_DAYS = ("2026-06-19", "2026-06-20", "2026-06-25", "2026-06-30",
+             "2026-07-01", "2026-07-02", "2026-07-14", "2026-07-15", "2026-07-16")
+ALL_STORES, ALL_METHODS = "Все склады", "Все способы"
+
+
+def rule_table(parent, cols, rows, bold):
+    box = ttk.Frame(parent)
+    box.pack(fill="both", expand=True)
+    scroll = ttk.Scrollbar(box, orient="vertical")
+    scroll.pack(side="right", fill="y")
+    tree = table(box, cols, rows, bold)
+    tree.configure(yscrollcommand=scroll.set)
+    scroll.configure(command=tree.yview)
+    tree.tag_configure("conflict", foreground="#932f19", background="#fff1e5")
+    return tree
+
+
+class UniverseTab:
+    def __init__(self, book, bold):
+        frame = ttk.Frame(book, padding=(14, 8))
+        book.add(frame, text="  11. Универсум  ")
+        self.model = Universe()
+        top = bar(frame)
+        ttk.Label(top, text="На дату", style="Strong.TLabel").pack(side="left")
+        self.date = combo(top, list(map(display, RULE_DAYS)), 11, self.refresh)
+        ttk.Label(top, text="Владелец").pack(side="left")
+        self.owner = combo(top, ["Т1", "Т2", "Без владельца"], 14, self.change_owner)
+        ttk.Label(top, text="Свойство").pack(side="left")
+        self.prop = combo(top, [NORM, LOT], 9, self.refresh)
+        ttk.Button(top, text="Сбросить опыт", command=self.reset).pack(side="right")
+
+        self.caption = ttk.Label(frame, style="Strong.TLabel")
+        self.caption.pack(anchor="w", pady=4)
+        self.answers = rule_table(frame, [
+            ("Склад", "Выставочный"), ("Способ", "Самовывоз"), ("Ответ", "Нет правила"),
+            ("Подходят", "Р7, Р8, Р9, Р11"), ("Выбраны", "Р8, Р9"),
+        ], 5, bold)
+        self.answers.bind("<Double-1>", self.pick_answer)
+        heading = bar(frame)
+        ttk.Label(heading, text="Действующие правила     ·     «До» исключает указанную дату",
+                  style="Strong.TLabel").pack(side="left")
+        self.open_button = ttk.Button(heading, text="Открыть «Речной»", command=self.open_store)
+        self.open_button.pack(side="right")
+        self.rules = rule_table(frame, [
+            ("Код", "Р99"), ("Где", "Выставочный"), ("Как", "Все способы"),
+            ("Значение", "Пусто"), ("С", "00.00.0000"), ("До", "00.00.0000"),
+        ], 4, bold)
+        self.rules.bind("<Double-1>", self.pick_rule)
+        edit = bar(frame)
+        self.store = combo(edit, [ALL_STORES], 14, self.preview)
+        self.method = combo(edit, [ALL_METHODS], 13, self.preview)
+        self.amount = ttk.Entry(edit, width=7)
+        self.amount.pack(side="left", padx=(0, 8))
+        self.amount.bind("<Return>", lambda _: self.save())
+        for title, action in [("Записать", "write"), ("Пусто", "empty"), ("Снять", "stop")]:
+            ttk.Button(edit, text=title, command=lambda a=action: self.save(a),
+                       style="Go.TButton" if action == "write" else "TButton").pack(side="left", padx=2)
+        ttk.Label(frame, text="Двойной щелчок по строке подставляет условия. "
+                  "«Пусто» задаёт пустой ответ. «Снять» прекращает правило.", style="Hint.TLabel").pack(anchor="w")
+        self.status = ttk.Label(frame, wraplength=720)
+        self.status.pack(anchor="w", pady=(5, 0))
+        self.defaults()
+
+    def defaults(self):
+        self.date.current(3)
+        self.prop.set(NORM)
+        self.owner.current(0)
+        self.amount.delete(0, "end")
+        self.amount.insert(0, "10")
+        self.change_owner()
+
+    def reset(self):
+        self.model.close()
+        self.model = Universe()
+        self.defaults()
+
+    def change_owner(self):
+        owns = self.owner.current() != 2
+        old = self.prop.get()
+        self.prop.configure(values=(NORM, LOT) if owns else (COPIES,),
+                            state="readonly" if owns else "disabled")
+        self.prop.current(1 if owns and old == LOT else 0)
+        self.refresh()
+
+    def refresh(self):
+        self.day = RULE_DAYS[self.date.current()]
+        self.who = self.owner.get() if self.owner.current() != 2 else None
+        self.what = self.prop.get()
+        stores = self.model.stores(self.day)
+        self.open_button.configure(state="normal" if self.who and not self.model.db.execute(
+            "SELECT 1 FROM Склады WHERE Склад='Речной'").fetchone() else "disabled")
+        for box, choices, used in (
+                (self.store, [ALL_STORES, *stores], self.what != COPIES),
+                (self.method, [ALL_METHODS, *self.model.methods()], self.what == LOT)):
+            box.configure(values=choices if used else ["—"], state="readonly" if used else "disabled")
+            box.current(0)
+        self.caption.configure(text={NORM: "Минимальный остаток, шт.     ·     Сравните Новый и Южный",
+                                     LOT: "Минимальная партия, шт.     ·     Проверьте Северный при самовывозе",
+                                     COPIES: "Число копий накладной     ·     Общий параметр установки"}[self.what])
+        self.answers.delete(*self.answers.get_children())
+        self.rules.delete(*self.rules.get_children())
+        self.results = self.model.report(self.day, self.who, self.what)
+        self.active = self.model.active(self.day, self.who, self.what)
+        conflict = None
+        for i, row in enumerate(self.results):
+            tags = ("odd",) if i % 2 else ()
+            if row.status == "Коллизия":
+                conflict = str(i)
+                tags = ("conflict",)
+            self.answers.insert("", "end", iid=str(i), tags=tags, values=(
+                row.warehouse or "—", row.method or "—", row.result,
+                ", ".join(f"Р{k}" for k in row.matches) or "—", row.sources))
+        if conflict is not None:
+            self.answers.see(conflict)
+        for i, row in enumerate(self.active):
+            self.rules.insert("", "end", iid=str(i), tags=("odd",) if i % 2 else (), values=(
+                f"Р{row['Код']}", ALL_STORES if row["Склад"] == ANY else row["Склад"] or "—",
+                ALL_METHODS if row["Способ"] == ANY else row["Способ"] or "—",
+                "Пусто" if row["Значение"] is None else row["Значение"],
+                display(row["Начало"]), display(row["Конец"]) if row["Конец"] else "—"))
+        self.preview()
+
+    def preview(self):
+        where = " / ".join(x for x in (self.store.get(), self.method.get()) if x != "—")
+        notice(self.status, f"С {display(self.day)}     ·     {self.owner.get()}     ·     {where or 'Без аналитики'}")
+
+    def pick_answer(self, event):
+        item = self.answers.identify_row(event.y)
+        if item:
+            row = self.results[int(item)]
+            self.store.set(row.warehouse or "—")
+            self.method.set(row.method or "—")
+            self.preview()
+
+    def pick_rule(self, event):
+        item = self.rules.identify_row(event.y)
+        if item:
+            row = self.active[int(item)]
+            self.store.set(ALL_STORES if row["Склад"] == ANY else row["Склад"] or "—")
+            self.method.set(ALL_METHODS if row["Способ"] == ANY else row["Способ"] or "—")
+            self.amount.delete(0, "end")
+            if row["Значение"] is not None:
+                self.amount.insert(0, row["Значение"])
+            self.preview()
+
+    def open_store(self):
+        self.model.open_store("Речной", self.day)
+        self.refresh()
+        notice(self.status, f"Склад «Речной» открыт {display(self.day)}. Новых правил при открытии не вводили.")
+
+    def save(self, action="write"):
+        store, method = self.store.get(), self.method.get()
+        warehouse = {ALL_STORES: ANY, "—": None}.get(store, store)
+        channel = {ALL_METHODS: ANY, "—": None}.get(method, method)
+        if action == "stop" and not any(
+                (r["Склад"], r["Способ"]) == (warehouse or "", channel or "") for r in self.active):
+            notice(self.status, "Для выбранных условий собственного правила нет. Снимать нечего.", True)
+            return
+        try:
+            value = int(self.amount.get()) if action == "write" else None
+        except ValueError:
+            notice(self.status, "Введите целое число от 0 до 999 999.", True)
+            return
+        try:
+            self.model.set_rule(self.day, self.who, self.what, warehouse, channel, value,
+                                stop=action == "stop")
+        except (ValueError, sqlite3.IntegrityError) as err:
+            notice(self.status, str(err), True)
+            return
+        self.refresh()
+        self.store.set(store)
+        self.method.set(method)
+        text = {"write": "Значение записано", "empty": "Задано пустое значение", "stop": "Правило прекращено"}
+        notice(self.status, f"{text[action]} с {display(self.day)}     ·     {store}     ·     {method}")
+
+
 class AnalyticsWindow:
     def __init__(self, root):
         self.root = root
@@ -271,11 +448,13 @@ class AnalyticsWindow:
         self.book.pack(fill="both", expand=True, padx=14, pady=(0, 12))
         self.delivery = AddressTab(self.book, bold)
         self.ledger = PositionTab(self.book, bold)
+        self.universe = UniverseTab(self.book, bold)
         root.protocol("WM_DELETE_WINDOW", self.close)
 
     def close(self):
         self.delivery.model.close()
         self.ledger.model.close()
+        self.universe.model.close()
         self.root.destroy()
 
 
