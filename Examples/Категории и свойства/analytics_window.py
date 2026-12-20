@@ -8,7 +8,8 @@ from tkinter import font, ttk
 from analytics import Delivery, ALL, START, source
 from demo_ui import configure
 from positions import Ledger, FIRST, NEXT, label, number, ref
-from universe import ANY, COPIES, LOT, NORM, Universe
+from universe import (ANY, COPIES, DEFAULT_POLICY, LOT, METHOD, NORM, NO_PRIORITY,
+                      ORDER, PRODUCTS, STORE, WEIGHTS, Policy, Universe)
 
 DELIVERY_DAYS = ("2026-06-30", START, "2026-07-02", "2026-07-03")
 LEDGER_DAYS = (FIRST, NEXT, "2026-06-22", "2026-06-23")
@@ -290,9 +291,24 @@ class UniverseTab:
 
         self.caption = ttk.Label(frame, style="Strong.TLabel")
         self.caption.pack(anchor="w", pady=4)
+        self.policy_bar = ttk.Frame(frame)
+        ttk.Label(self.policy_bar, text="Выбор").pack(side="left")
+        self.mode = combo(self.policy_bar, [NO_PRIORITY, WEIGHTS, ORDER], 15, self.change_mode)
+        self.weights = []
+        for label in ("Вес склада", "Вес способа"):
+            ttk.Label(self.policy_bar, text=label).pack(side="left")
+            box = ttk.Spinbox(self.policy_bar, from_=0, to=999, width=4)
+            box.pack(side="left", padx=(5, 12))
+            box.bind("<Return>", lambda _: self.apply_policy())
+            self.weights.append(box)
+        ttk.Label(self.policy_bar, text="Первый").pack(side="left")
+        self.first = combo(self.policy_bar, [STORE, METHOD], 8, self.change_mode)
+        self.apply_button = ttk.Button(self.policy_bar, text="Применить", command=self.apply_policy)
+        self.apply_button.pack(side="right")
         self.answers = rule_table(frame, [
             ("Склад", "Выставочный"), ("Способ", "Самовывоз"), ("Ответ", "Нет правила"),
-            ("Подходят", "Р7, Р8, Р9, Р11"), ("Выбраны", "Р8, Р9"),
+            ("Подходят", "Р20, Р21, Р22, Р23"), ("Сравнение", "Р20 (1, 0), Р21 (0, 1)"),
+            ("Выбраны", "Р20, Р21"),
         ], 5, bold)
         self.answers.bind("<Double-1>", self.pick_answer)
         heading = bar(frame)
@@ -353,24 +369,24 @@ class UniverseTab:
                 (self.method, [ALL_METHODS, *self.model.methods()], self.what == LOT)):
             box.configure(values=choices if used else ["—"], state="readonly" if used else "disabled")
             box.current(0)
-        self.caption.configure(text={NORM: "Минимальный остаток, шт.     ·     Сравните Новый и Южный",
-                                     LOT: "Минимальная партия, шт.     ·     Проверьте Северный при самовывозе",
-                                     COPIES: "Число копий накладной     ·     Общий параметр установки"}[self.what])
+        self.show_policy()
         self.answers.delete(*self.answers.get_children())
         self.rules.delete(*self.rules.get_children())
         self.results = self.model.report(self.day, self.who, self.what)
         self.active = self.model.active(self.day, self.who, self.what)
-        conflict = None
+        focus = None
         for i, row in enumerate(self.results):
             tags = ("odd",) if i % 2 else ()
-            if row.status == "Коллизия":
-                conflict = str(i)
-                tags = ("conflict",)
+            if len(row.scores) > 1:
+                tags = ("conflict",) if row.status == "Коллизия" else ("total",)
+                focus = str(i)
+            elif self.what == LOT and row.warehouse == "Северный" and row.method == "Самовывоз":
+                focus = str(i)
             self.answers.insert("", "end", iid=str(i), tags=tags, values=(
                 row.warehouse or "—", row.method or "—", row.result,
-                ", ".join(f"Р{k}" for k in row.matches) or "—", row.sources))
-        if conflict is not None:
-            self.answers.see(conflict)
+                ", ".join(f"Р{k}" for k in row.matches) or "—", row.comparison, row.sources))
+        if focus is not None:
+            self.answers.see(focus)
         for i, row in enumerate(self.active):
             self.rules.insert("", "end", iid=str(i), tags=("odd",) if i % 2 else (), values=(
                 f"Р{row['Код']}", ALL_STORES if row["Склад"] == ANY else row["Склад"] or "—",
@@ -378,6 +394,54 @@ class UniverseTab:
                 "Пусто" if row["Значение"] is None else row["Значение"],
                 display(row["Начало"]), display(row["Конец"]) if row["Конец"] else "—"))
         self.preview()
+
+    def show_policy(self):
+        if self.what != LOT:
+            self.policy_bar.pack_forget()
+            self.answers.configure(height=5)
+            self.caption.configure(text="Минимальный остаток, шт.     ·     Сравните Новый и Южный"
+                                   if self.what == NORM else
+                                   "Число копий накладной     ·     Общий параметр установки")
+            return
+        self.answers.configure(height=4)
+        self.policy_bar.pack(before=self.answers.master, fill="x", pady=(0, 4))
+        self.current_policy = p = self.model.policies(self.day).get((PRODUCTS, LOT), DEFAULT_POLICY)
+        self.mode.set(p.mode)
+        self.first.set(p.first)
+        for box, weight in zip(self.weights, (p.store_weight, p.method_weight)):
+            box.set(weight)
+        self.change_mode()
+        detail = {WEIGHTS: f"Склад {p.store_weight}, Способ {p.method_weight}",
+                  ORDER: "Склад → Способ" if p.first == STORE else "Способ → Склад",
+                  NO_PRIORITY: "Проверьте Северный при самовывозе"}[p.mode]
+        self.caption.configure(text=f"Товары   ·   Минимальная партия, шт.   ·   {p.mode}   ·   {detail}")
+
+    def change_mode(self):
+        for box in self.weights:
+            box.configure(state="normal" if self.mode.get() == WEIGHTS else "disabled")
+        self.first.configure(state="readonly" if self.mode.get() == ORDER else "disabled")
+        notice(self.status, "«Применить» меняет выбор партии для всех товаров с указанной даты.")
+
+    def apply_policy(self):
+        if self.what != LOT:
+            return
+        mode = self.mode.get()
+        p = self.current_policy
+        try:
+            weights = (p.store_weight, p.method_weight)
+            if mode == WEIGHTS:
+                weights = tuple(int(box.get()) for box in self.weights)
+            policy = Policy(mode, *weights, self.first.get() if mode == ORDER else p.first)
+        except ValueError:
+            notice(self.status, "Введите целые веса от 0 до 999. Настройка не изменена.", True)
+            return
+        store, method = self.store.get(), self.method.get()
+        self.model.set_policy(self.day, PRODUCTS, LOT, policy)
+        self.refresh()
+        self.store.set(store)
+        self.method.set(method)
+        notice(self.status, f"С {display(self.day)} для всех товаров действует выбор «{mode}». "
+               "Сами правила сохранены.")
 
     def preview(self):
         where = " / ".join(x for x in (self.store.get(), self.method.get()) if x != "—")

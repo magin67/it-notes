@@ -11,6 +11,37 @@ ANY = "*"
 EMPTY = object()
 FIRST = "2026-06-01"
 NORM, LOT, COPIES = "Норма", "Партия", "Копии"
+PRODUCTS = "Товары"
+NO_PRIORITY, WEIGHTS, ORDER = "Без приоритета", "По весам", "По порядку"
+STORE, METHOD = "Склад", "Способ"
+
+
+@dataclass(frozen=True)
+class Policy:
+    """Способ выбора между правилами, оставшимися после сравнения областей."""
+    mode: str = NO_PRIORITY
+    store_weight: int = 5
+    method_weight: int = 3
+    first: str = STORE
+
+    def __post_init__(self):
+        if self.mode not in (NO_PRIORITY, WEIGHTS, ORDER) or self.first not in (STORE, METHOD):
+            raise ValueError("Проверьте способ выбора и порядок атрибутов")
+        for weight in (self.store_weight, self.method_weight):
+            if type(weight) is not int or not 0 <= weight <= 999:
+                raise ValueError("Вес должен быть целым числом от 0 до 999")
+
+    def rank(self, rule):
+        store = int(rule["Где"] not in (ANY, ""))
+        method = int(rule["Как"] not in (ANY, ""))
+        if self.mode == WEIGHTS:
+            return (store * self.store_weight + method * self.method_weight,)
+        if self.mode == ORDER:
+            return (store, method) if self.first == STORE else (method, store)
+        return ()
+
+
+DEFAULT_POLICY = Policy()
 
 
 def check_day(day):
@@ -34,7 +65,14 @@ class Answer:
     warehouse: str | None
     method: str | None
     matches: tuple[int, ...]
+    scores: tuple[tuple[int, tuple[int, ...]], ...]
     winners: tuple[tuple[int, int | None], ...]
+
+    @property
+    def comparison(self):
+        def label(code, rank):
+            return f"Р{code} ({', '.join(map(str, rank))})" if rank else f"Р{code}"
+        return ", ".join(label(code, rank) for code, rank in self.scores) or "—"
 
     @property
     def status(self):
@@ -66,13 +104,17 @@ def narrower(a, b):
             and any(a[k] != b[k] for k in dims))
 
 
-def resolve(key, group):
+def resolve(key, group, policy):
     owner, prop, warehouse, method = key
     rules = [r for r in group if r["Код"] is not None]
-    winners = tuple((r["Код"], r["Значение"]) for r in rules
-                    if not any(narrower(other, r) for other in rules))
+    maximal = [r for r in rules if not any(narrower(other, r) for other in rules)]
+    # Даже нулевой вес не отменяет исключение. Сравниваем только оставшиеся правила.
+    scores = tuple((r["Код"], policy.rank(r)) for r in maximal)
+    best = max((rank for _, rank in scores), default=())
+    winners = tuple((code, r["Значение"]) for r, (code, rank) in zip(maximal, scores)
+                    if rank == best)
     return Answer(owner or None, prop, warehouse or None, method or None,
-                  tuple(r["Код"] for r in rules), winners)
+                  tuple(r["Код"] for r in rules), scores, winners)
 
 
 class Universe:
@@ -83,6 +125,26 @@ class Universe:
 
     def close(self):
         self.db.close()
+
+    def policies(self, day):
+        """Одна настройка на связь категории со свойством для всех её владельцев."""
+        rows = self.db.execute("""
+            SELECT Категория, Свойство, Режим, ВесСклада, ВесСпособа, Первый
+            FROM СрокиВыбора WHERE Начало<=? AND (Конец IS NULL OR Конец>?)
+        """, (check_day(day), day))
+        return {(r[0], r[1]): Policy(*r[2:]) for r in rows}
+
+    def set_policy(self, day, category, prop, policy):
+        if (category, prop) != (PRODUCTS, LOT):
+            raise ValueError("В этом опыте две аналитики есть только у партии товара")
+        with self.db:
+            self.db.execute("""
+                INSERT INTO НастройкиВыбора VALUES (?,?,?,?,?,?,?)
+                ON CONFLICT (Категория, Свойство, Начало) DO UPDATE SET
+                    Режим=excluded.Режим, ВесСклада=excluded.ВесСклада,
+                    ВесСпособа=excluded.ВесСпособа, Первый=excluded.Первый
+            """, (category, prop, check_day(day), policy.mode, policy.store_weight,
+                  policy.method_weight, policy.first))
 
     def open_store(self, name, day):
         if not isinstance(name, str) or not name.strip() or name.strip() == ANY:
@@ -137,8 +199,9 @@ class Universe:
         check_day(day)
         if EMPTY in (owner, prop, warehouse, method):
             return []
+        policies = self.policies(day)
         rows = self.db.execute("""
-            SELECT к.Владелец, к.Свойство, к.Склад, к.Способ, п.Код,
+            SELECT к.Владелец, к.Свойство, к.Склад, к.Способ, к.Категория, п.Код,
                    п.Склад AS Где, п.Способ AS Как, п.Значение
             FROM Ключи к LEFT JOIN Сроки п ON к.Владелец=п.Владелец AND к.Свойство=п.Свойство
               AND п.Склад IN (к.Склад, '*') AND п.Способ IN (к.Способ, '*')
@@ -151,7 +214,8 @@ class Universe:
             ORDER BY к.Владелец, к.Свойство, к.Склад, к.Способ, п.Код
         """, {"day": day, "owner": ANY if owner == ANY else owner_code(owner),
               "prop": prop, "warehouse": warehouse, "method": method})
-        return [resolve(key, group) for key, group in groupby(rows, lambda r: tuple(r[:4]))]
+        return [resolve(key[:4], group, policies.get((key[4], key[1]), DEFAULT_POLICY))
+                for key, group in groupby(rows, lambda r: r[:5])]
 
     def one(self, day, owner, prop, warehouse=None, method=None):
         """Для одного ответа требуются все применимые конкретные значения."""
@@ -179,5 +243,13 @@ if __name__ == "__main__":
                 demo.set_rule(day, "Т1", LOT, "Северный", "Самовывоз", None, stop=True)
             answer = demo.one(day, "Т1", LOT, "Северный", "Самовывоз")
             print(action, answer.result, answer.sources)
+        print("Товары · Партия · Северный · Самовывоз")
+        for policy in (DEFAULT_POLICY, Policy(WEIGHTS, 5, 3), Policy(WEIGHTS, 3, 5),
+                       Policy(WEIGHTS, 5, 5), Policy(ORDER, first=STORE), Policy(ORDER, first=METHOD)):
+            demo.set_policy(day, PRODUCTS, LOT, policy)
+            answer = demo.one(day, "Т1", LOT, "Северный", "Самовывоз")
+            detail = {WEIGHTS: f"{policy.store_weight} и {policy.method_weight}",
+                      ORDER: f"сначала «{policy.first}»"}.get(policy.mode, "")
+            print(policy.mode, detail, "·", answer.comparison, "→", answer.result, answer.sources)
     finally:
         demo.close()
