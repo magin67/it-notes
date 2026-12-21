@@ -15,6 +15,7 @@ sorting-spec: |-
     < a-z by-metadata: order
   /folders Часть I. От регистра к предметной области
   /folders Часть II. Как получить значение
+  /folders Часть III. Как устроена подсистема и как её проектировать
   /folders Приложения
   /folders
     < a-z
