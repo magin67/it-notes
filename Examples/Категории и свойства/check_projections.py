@@ -3,9 +3,12 @@
 import itertools
 import sqlite3
 import unittest
+from contextlib import closing
 
-from projections import (CONTEXT, OWNER, PART, ROLE, VALUE, add_projections, example,
-                         layout, project, projection, record)
+import storage
+from projections import (CONTEXT, OWNER, PART, ROLE, VALUE, add_order_projections,
+                         add_projections, example, layout, order_example, plan,
+                         project, projection, record)
 from self_description import Model
 from storage import add_storage, create_tables
 
@@ -83,6 +86,41 @@ class Participation(unittest.TestCase):
             {"ПР.Проект": "П2", "ПР.Роль": "Аналитик"},
             {"ПР.Проект": "П2", "ПР.Роль": "Руководитель"}])
 
+    def test_full_context_need_not_determine_the_answer(self):
+        m = self.m
+        self.assertTrue(plan(m, "Доля участия").single)
+        p = "Проекты сотрудника по роли"
+        self.assertFalse(plan(m, p).single)
+        with self.assertRaisesRegex(ValueError, "Не определён ключ"):
+            with m.change():
+                m.include(p, "Однозначные проекции")
+                plan(m, p)
+
+    def test_two_alternative_keys_for_assignments(self):
+        m = self.m
+        c = "Назначения без совмещения"
+        fields = {"Сотрудник": "Сотрудники", "Проект": "Проекты", "Роль": "Роли"}
+        with m.change():
+            record(m, c, "Б.", fields, keys=("Проект", "Роль"))
+            storage.key(m, c, "По участнику", "Б.Проект", "Б.Сотрудник")
+            m.put(c, "Таблица", c, "У1")
+            projection(m, "Исполнитель", c, "Б.Проект", "Б.Сотрудник", "Б.Роль")
+            projection(m, "Обязанность", c, "Б.Сотрудник", "Б.Роль", "Б.Проект")
+        for p in ("Исполнитель", "Обязанность"):
+            self.assertTrue(plan(m, p).single)
+        # Каталоги созданы в исходном опыте. Строим только новую таблицу.
+        tables = {name: name for name in (c, *fields.values())}
+        m.db.execute(storage.create_table(c, storage.describe(m, c), tables))
+        sql = "INSERT INTO [Назначения без совмещения] (Сотрудник, Проект, Роль) VALUES (?,?,?)"
+        m.db.executemany(sql, [("С1", "П1", "Аналитик"), ("С1", "П2", "Аналитик"),
+                               ("С2", "П1", "Руководитель")])
+        # Каждая строка нарушает только один из двух ключей.
+        for row in (("С2", "П2", "Аналитик"), ("С1", "П2", "Руководитель")):
+            with self.subTest(row=row), self.assertRaisesRegex(sqlite3.IntegrityError, "UNIQUE"):
+                m.db.execute(sql, row)
+        self.assertEqual(project(m, "Исполнитель", "П2", "Аналитик"), ["С1"])
+        self.assertEqual(project(m, "Обязанность", "С1", "П2"), ["Аналитик"])
+
     def test_composite_owner_and_another_reading_of_the_same_input(self):
         m = self.m
         pair = {"Пара.Сотрудник": "С1", "Пара.Проект": "П2"}
@@ -131,6 +169,103 @@ class Participation(unittest.TestCase):
             with self.m.change():
                 self.m.db.execute("DELETE FROM fact WHERE p=? AND ctx='Роли участника'", (ROLE,))
                 layout(self.m, "Роли участника")
+
+
+class Orders(unittest.TestCase):
+    def source(self, installation="У1"):
+        m = storage.example(8)
+        self.addCleanup(m.db.close)
+        add_order_projections(m, installation)
+        return m
+
+    def test_same_roles_different_subsets(self):
+        m = self.source()
+        house, quantity = plan(m, "Дом"), plan(m, "Количество")
+        self.assertEqual(house.groups, quantity.groups)
+        self.assertEqual(house.fixed, {"Свойство": "Дом"})
+        self.assertEqual(quantity.fixed, {"Свойство": "Количество"})
+        for p in ("Дом", "Количество"):
+            self.assertTrue(plan(m, p).single)
+            self.assertIsNone(m.read("Х1.Свойство", ROLE, p))
+            self.assertEqual(m.read(plan(m, p).source, "Х1.Свойство"), p)
+
+    def test_agrees_with_previous_read_in_both_installations(self):
+        for u, second in itertools.product(("У1", "У2"), (0, 7, 8)):
+            with self.subTest(u=u, second=second):
+                m = order_example(u, second)
+                with closing(m.db):
+                    for x, n in (("З1", 7), ("З2", second)):
+                        for p, expected in (("Дом", 7), ("Количество", n)):
+                            self.assertEqual(m.read(x, p), expected)
+                            self.assertEqual(project(m, p, x, installation=u), [expected])
+                    q = plan(m, "Количество")
+                    self.assertEqual(q.base, "Х1" if u == "У1" else "Х2")
+                    self.assertEqual(q.fixed, {"Свойство": "Количество"} if u == "У1" else {})
+                    self.assertIsNone(m.read("Х1.Дома", "Таблица", u))
+
+    def test_swapped_conditions_change_only_the_projection(self):
+        m = order_example("У1", swap=True)
+        with closing(m.db):
+            for x, original in (("З1", [7, 7]), ("З2", [7, 8])):
+                props = ("Дом", "Количество")
+                self.assertEqual([m.read(x, p) for p in props], original)
+                self.assertEqual([project(m, p, x)[0] for p in props], original[::-1])
+
+    def test_one_description_for_attribute_and_property(self):
+        m = self.source()
+        a = "Х1.Свойство"
+        self.assertTrue(m.fits(a, "Атрибуты") and m.fits(a, "Свойства"))
+        self.assertEqual(m.attr(a, "С.Тип"), "Свойства")
+        self.assertEqual(m.rows("SELECT a FROM field WHERE x=? AND a IN ('С.Тип','С.Имя')", a), [])
+        with self.assertRaisesRegex(ValueError, "Повторное описание"):
+            with m.change():
+                m.field(a, "С.Тип", "Целые")
+        with m.change():
+            m.db.execute("UPDATE field SET v='Показатель' WHERE x=? AND a='А.Имя'", (a,))
+            m.db.execute("UPDATE field SET v='Штук' WHERE x='Количество' AND a='С.Имя'")
+            m.prop("Этаж", "Этаж", "Целые")
+            m.assign("Заказы", "Этаж")
+            m.put("З2", "Этаж", 3)
+        s = storage.snapshot(m, "У1")
+        with closing(s.db):
+            self.assertEqual(s.attr(a, "С.Имя"), "Показатель")
+            self.assertEqual(plan(s, "Количество").fixed, {"Показатель": "Количество"})
+            self.assertEqual(project(s, "Количество", "З2"), [8])
+            self.assertEqual(project(s, "Дом", "З2"), [7])
+
+    def test_missing_inapplicable_and_overlapping_assignments(self):
+        m = self.source()
+        with m.change():
+            for x, code in (("З3", "010"), ("З4", "011")):
+                m.register(x, "Заказы")
+                m.field(x, "З.Код", code)
+                m.put(x, "Дом", 9)
+            m.include("З3", "Срочные")
+        s = storage.snapshot(m, "У1")
+        with closing(s.db):
+            self.assertEqual(project(s, "Количество", "З1"), [7])
+            self.assertEqual(project(s, "Количество", "З3"), [])
+            self.assertEqual(project(s, "Дом", "З4"), [9])
+            with self.assertRaisesRegex(ValueError, "неприменимо"):
+                project(s, "Количество", "З4")
+
+    def test_incomplete_or_incompatible_selection(self):
+        m = self.source()
+        with self.assertRaisesRegex(ValueError, "не соответствует типу"):
+            with m.change():
+                m.db.execute("UPDATE fact SET v='З2' WHERE x='Х1.Дома' AND p='Х1.Свойство'")
+        with self.assertRaisesRegex(ValueError, "Не указана роль"):
+            with m.change():
+                m.db.execute("DELETE FROM fact WHERE x='Х1.Дома' AND p='Х1.Свойство'")
+                plan(m, "Дом")
+        with self.assertRaisesRegex(ValueError, "Чужой атрибут отбора"):
+            with m.change():
+                m.db.execute("UPDATE field SET v='Х2' WHERE x='Х1.Дома' AND a='ПК.Родитель'")
+                plan(m, "Дом")
+        with self.assertRaisesRegex(ValueError, "Условие и роль"):
+            with m.change():
+                m.put("Х1.Свойство", ROLE, CONTEXT, "Дом")
+                plan(m, "Дом")
 
 
 class CompositeContext(unittest.TestCase):

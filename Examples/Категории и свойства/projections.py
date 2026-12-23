@@ -1,12 +1,14 @@
-"""Проекции бессылочной категории. Запуск — python projections.py.
+"""Опыт 21. Проекции бессылочной категории. Запуск — python projections.py.
 
 Описания читаем средствами опыта 19, таблицы строим средствами опыта 20.
-Для каждой проекции в опыте одно назначение. Результат — множество значений
-одного типа. В списке для печати сохраняем определённый порядок.
+Источник — сама категория или её подкатегория с отбором по равенству.
+Множество ответов возвращаем списком в определённом порядке.
 """
 
 from contextlib import closing
+from dataclasses import dataclass
 
+import storage
 from self_description import Model, require
 from storage import add_storage, attribute, create_tables, describe, key, members, quote
 
@@ -15,11 +17,15 @@ OWNER, CONTEXT, VALUE = "Владелец", "Контекст", "Значени�
 ROLE = "Роль в проекции"
 PART = "Компонент в проекции"
 EMPTY = "Пустой контекст"
+SUBSETS = "Подкатегории по равенству"
 
 
 def add_projections(m):
     with m.change():
         m.category("Проекции")
+        m.category("Однозначные проекции")
+        m.category(SUBSETS)
+        attribute(m, SUBSETS, "ПК.Родитель", "Родитель", "Категории")
         m.category("Роли атрибутов")
         for role in (OWNER, CONTEXT, VALUE):
             m.register(role, "Роли атрибутов")
@@ -56,21 +62,49 @@ def projection(m, p, source, owner, value, context=None):
     layout(m, p)
 
 
-def layout(m, p):
-    """Восстанавливаем распределение атрибутов только по записям базы."""
+@dataclass(frozen=True)
+class Plan:
+    source: str
+    base: str
+    fixed: dict
+    groups: dict
+    owners: tuple
+    single: bool
+
+
+def selection(m, source, attrs):
+    """Отбираем по равенству заданным значениям атрибутов родителя."""
+    fixed = {}
+    for a, v in m.rows("SELECT p, v FROM fact WHERE x=? AND ctx='()'", source):
+        if m.fits(a, "Атрибуты"):
+            require(a in attrs, f"Чужой атрибут отбора {a} у {source}")
+            require(m.fits(v, attrs[a].value_type), f"Неверный тип отбора {a}")
+            fixed[a] = v
+    return fixed
+
+
+def plan(m, p):
+    """Читаем условия источника и распределение оставшихся атрибутов по ролям."""
     require(m.fits(p, "Проекции"), f"{p} не является проекцией")
     source = m.attr(p, "Пр.Источник")
-    structure = describe(m, source)
+    subset = m.fits(source, SUBSETS)
+    base = m.attr(source, "ПК.Родитель") if subset else source
+    structure = describe(m, base)
     require(not structure.referenced, f"Нужна бессылочная категория для {p}")
-    assignment = m.rows("SELECT c, ctx_type FROM assignment WHERE p=?", p)
-    require(len(assignment) == 1, f"Нужно одно назначение {p}")
-    owner, context = assignment[0]
-    types = {OWNER: owner, CONTEXT: context, VALUE: m.attr(p, "С.Тип")}
-    groups = {r: {} for r in types}
     attrs = {col.attribute: col for col in structure.columns}
+    fixed = selection(m, source, attrs) if subset else {}
+
+    assignment = m.rows("SELECT c, ctx_type FROM assignment WHERE p=?", p)
+    require(len({t for c, t in assignment}) == 1, f"Нужен один состав контекста {p}")
+    owners = tuple(c for c, t in assignment)
+    types = {OWNER: owners[0], CONTEXT: assignment[0][1], VALUE: m.attr(p, "С.Тип")}
+    groups = {r: {} for r in types}
     used = m.rows("SELECT x FROM fact WHERE p IN (?,?) AND ctx=?", ROLE, PART, p)
     require(all(a in attrs for (a,) in used), f"Чужой атрибут в описании {p}")
+    require(all(a not in fixed for (a,) in used), f"Условие и роль у одного атрибута в {p}")
     for a, col in attrs.items():
+        if a in fixed:
+            continue
         role = m.read(a, ROLE, p)
         require(role in groups, f"Не указана роль {a} в {p}")
         part = m.read(a, PART, p)
@@ -81,21 +115,35 @@ def layout(m, p):
         if not group:
             require(role == CONTEXT and t == EMPTY, f"Не задана роль «{role}» у {p}")
         elif None in group:
-            require(len(group) == 1 and group[None].value_type == t,
+            # Колонка может содержать все заказы, а свойство — относиться
+            # лишь к срочным и оплаченным. Проверяем обе принадлежности при чтении.
+            require(len(group) == 1 and (role == OWNER or group[None].value_type == t),
                     f"Неверный тип в роли «{role}» у {p}")
         else:
+            require(role != OWNER or len(owners) == 1, f"Неоднозначный состав владельца {p}")
             target = describe(m, t)
             expected = {col.attribute: col.value_type for col in target.columns}
             actual = {part: col.value_type for part, col in group.items()}
             require(not target.referenced and actual == expected,
                     f"Состав роли «{role}» не соответствует категории {t}")
-    return source, groups
+    # При полном контексте известны значения всех атрибутов, кроме выдаваемых.
+    bound = set(attrs) - {col.attribute for col in groups[VALUE].values()}
+    single = any(set(k) <= bound for k in structure.keys)
+    require(single or not m.fits(p, "Однозначные проекции"), f"Не определён ключ для {p}")
+    return Plan(source, base, {attrs[a].name: v for a, v in fixed.items()}, groups, owners, single)
 
 
-def project(m, p, owner, context=None):
+def layout(m, p):
+    description = plan(m, p)
+    return description.source, description.groups
+
+
+def project(m, p, owner, context=None, *, installation="У1"):
     """При свободном контексте возвращаем пары (контекст, значение)."""
-    source, groups = layout(m, p)
-    conditions, args = [], []
+    description = plan(m, p)
+    groups = description.groups
+    conditions = [f"{quote(name)} = ?" for name in description.fixed]
+    args = list(description.fixed.values())
 
     def bind(role, obj):
         group = groups[role]
@@ -111,14 +159,17 @@ def project(m, p, owner, context=None):
         return {part: col for part, col in group.items() if part not in parts}
 
     bind(OWNER, owner)
+    if None in groups[OWNER]:
+        require(any(m.fits(owner, c) for c in description.owners),
+                f"Свойство {p} неприменимо к {owner}")
     free = groups[CONTEXT]
     if context is not None:
         require(free, f"У {p} пустой контекст")
         free = bind(CONTEXT, context)
     result = groups[VALUE]
     columns = ", ".join(quote(col.name) for col in (*free.values(), *result.values()))
-    table = m.read(source, "Таблица", "У1")
-    require(table, f"Не задана таблица для {source}")
+    table = m.read(description.base, "Таблица", installation)
+    require(table, f"Не задана таблица для {description.base} в {installation}")
     sql = f"SELECT DISTINCT {columns} FROM {quote(table)} WHERE {' AND '.join(conditions)} ORDER BY {columns}"
 
     def unpack(group, values):
@@ -138,6 +189,47 @@ def record(m, c, prefix, fields, keys=None):
     for name, t in fields.items():
         attribute(m, c, prefix + name, name, t)
     key(m, c, "Ключ " + c, *(prefix + name for name in (keys or fields)))
+
+
+def add_order_projections(m, installation):
+    """В базе опыта 20 описываем проекции для выбранного размещения."""
+    add_projections(m)
+    registers = {p: h for h, props in storage.routes(m, installation).items() for p in props}
+    with m.change():
+        a = "Х1.Свойство"
+        m.include(a, "Свойства")
+        m.assign(SUBSETS, a)
+        for p, subset in (("Дом", "Х1.Дома"), ("Количество", "Х1.Количества")):
+            base = registers[p]
+            source = base
+            if base == "Х1":
+                source = subset
+                m.category(source)
+                m.include(source, "Бессылочные категории")
+                m.include(source, SUBSETS)
+                m.field(source, "ПК.Родитель", base)
+                m.put(source, a, p)
+
+            # Сохраняем ссылки на прежние свойства и все их назначения.
+            m.include(p, "Проекции")
+            m.include(p, "Однозначные проекции")
+            m.field(p, "Пр.Источник", source)
+            m.put(f"{base}.Владелец", ROLE, OWNER, p)
+            m.put(f"{base}.Значение", ROLE, VALUE, p)
+            plan(m, p)
+
+
+def order_example(installation, second=8, *, swap=False):
+    m = storage.example(second)
+    with closing(m.db):
+        add_order_projections(m, installation)
+        if swap:
+            # Контрольная ошибка только в описаниях. Числа в заказах не меняем.
+            require(installation == "У1", "Два отбора есть только в У1")
+            with m.change():
+                m.db.executemany("UPDATE fact SET v=? WHERE x=? AND p='Х1.Свойство' AND ctx='()'",
+                                 [("Количество", "Х1.Дома"), ("Дом", "Х1.Количества")])
+        return storage.snapshot(m, installation)
 
 
 def add_participation(m):
@@ -256,3 +348,22 @@ if __name__ == "__main__":
             print(day, project(model, "Актуальность участия", pair, day)[0],
                   project(model, "Проекты на дату", "С1", day),
                   project(model, "Сотрудники на дату", "П1", day), sep=" | ")
+
+    print("\nУстановка | Свойство | Источник | Отбор | З1 | З2")
+    for u in ("У1", "У2"):
+        model = order_example(u)
+        with closing(model.db):
+            for p in ("Дом", "Количество"):
+                description = plan(model, p)
+                condition = " и ".join(f"{a} = {v}" for a, v in description.fixed.items())
+                values = [project(model, p, x, installation=u)[0] for x in ("З1", "З2")]
+                print(u, p, description.source, condition or "—", *values, sep=" | ")
+
+    print("\nВ У1 перепутали отборы. В каждой паре сначала дом, затем количество.")
+    print("Заказ | Прежнее чтение | Проекции")
+    model = order_example("У1", swap=True)
+    with closing(model.db):
+        for x in ("З1", "З2"):
+            props = ("Дом", "Количество")
+            print(x, tuple(model.read(x, p) for p in props),
+                  tuple(project(model, p, x)[0] for p in props), sep=" | ")
