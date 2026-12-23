@@ -286,6 +286,7 @@ class CompositeContext(unittest.TestCase):
         m.db.executemany("INSERT INTO [Сроки участия] (Сотрудник,Проект,С,По) VALUES (?,?,?,?)",
                          [("С1", "П1", 1, 7), ("С1", "П2", 1, 9)])
         p = "Проекты по сроку"
+        self.assertEqual(project(m, p, "С1", {"И.Начало": 1, "И.Конец": 7}), ["П1"])
         self.assertEqual(project(m, p, "С1", {"И.Конец": 7, "И.Начало": 1}), ["П1"])
         self.assertEqual(project(m, p, "С1", {"И.Начало": 7, "И.Конец": 1}), [])
         self.assertEqual(project(m, p, "С1", {"И.Начало": 1}),
