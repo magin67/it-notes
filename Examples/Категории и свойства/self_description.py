@@ -84,7 +84,15 @@ class Model:
     def field(self, x, a, value):
         self.db.execute("INSERT INTO field VALUES (?, ?, ?)", (x, a, value))
 
+    def _stored_attribute(self, x, a):
+        # В опыте 21 одна ссылка выступает и атрибутом, и свойством.
+        # Имя и тип задаём один раз, в описании атрибута.
+        if a in ("С.Имя", "С.Тип") and self.fits(x, "Атрибуты") and self.fits(x, "Свойства"):
+            return "А.Имя" if a == "С.Имя" else "А.Тип"
+        return a
+
     def attr(self, x, a):
+        a = self._stored_attribute(x, a)
         result = self.rows("SELECT v FROM field WHERE x=? AND a=?", x, a)
         require(result, f"Отсутствует атрибут {a} у {x}")
         return result[0][0]
@@ -166,6 +174,7 @@ class Model:
                     f"Нельзя включить ссылку {x} в {c}")
         for x, a, v in self.rows("SELECT x, a, v FROM field"):
             require(self.fits(a, "Атрибуты"), f"{a} не является атрибутом")
+            require(a == self._stored_attribute(x, a), f"Повторное описание {a} у {x}")
             require(self.fits(x, self.attr(a, "А.Категория")), f"Чужой атрибут {a} у {x}")
             require(self.fits(v, self.attr(a, "А.Тип")), f"Неверный тип атрибута {a} у {x}")
         for (a,) in self.rows("SELECT x FROM member WHERE c='Атрибуты'"):
