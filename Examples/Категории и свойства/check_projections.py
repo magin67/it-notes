@@ -51,6 +51,12 @@ class Participation(unittest.TestCase):
                 self.assertEqual(project(self.m, "Сотрудники на дату", "П1", day),
                                  ["С1", "С2"] if active else ["С2"])
 
+    def test_activity_does_not_determine_share(self):
+        pair = {"Пара.Сотрудник": "С1", "Пара.Проект": "П1"}
+        self.assertEqual(project(self.m, "Доля участия", pair, "2026-05-01"), [60])
+        self.assertEqual(project(self.m, "Актуальность участия", pair, "2026-09-01"), [1])
+        self.assertEqual(project(self.m, "Доля участия", pair, "2026-09-01"), [])
+
     def test_three_dual_pairs(self):
         m = self.m
         axes = [["С1", "С2"], ["П1", "П2"], ["Аналитик", "Руководитель"]]
