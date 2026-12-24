@@ -31,6 +31,13 @@ class Config(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Не задан состав"):
             prepare(m)
 
+    def test_two_rules_with_same_answer(self):
+        m = settings(intersection=False)
+        self.addCleanup(m.db.close)
+        with m.change():
+            m.db.execute("UPDATE field SET v='По длине' WHERE x='Р2' AND a='Р.Состав'")
+        self.assertEqual(extension(m, "СА.Товар", CABLE), "По длине")
+
     def test_cycle(self):
         m = settings()
         self.addCleanup(m.db.close)
@@ -54,6 +61,10 @@ class Stock(unittest.TestCase):
             ("Чайник", "", 0, 0), ("Мука", "", 1, 0), (CABLE, PACKED, 1, 0), (CABLE, CUT, 0, 1)])
 
     def test_unique_keys_including_inapplicable_fields(self):
+        # Для сравнения проверяем обычный ключ на двух одинаковых строках с NULL.
+        self.m.db.execute("CREATE TABLE Проба (Товар, Длина, UNIQUE (Товар, Длина))")
+        self.m.db.execute("INSERT INTO Проба VALUES ('Чайник', NULL), ('Чайник', NULL)")
+        self.assertEqual(self.m.rows("SELECT count(*) FROM Проба"), [(2,)])
         for args in SAMPLES:
             p = position(self.m, *args)
             self.assertEqual(position(self.m, *args), p)
@@ -103,6 +114,7 @@ class Stock(unittest.TestCase):
     def test_reads_without_metadata(self):
         m = self.m
         issue(m, 25)
+
         def authorize(action, table, column, db, source):
             if action == sqlite3.SQLITE_READ and table not in ("Позиции", "Движения"):
                 return sqlite3.SQLITE_DENY
