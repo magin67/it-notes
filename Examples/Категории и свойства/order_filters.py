@@ -181,6 +181,7 @@ def delivery(m, variant, installation="У1"):
     orders = select(m, variant, installation)
     return report(m, m.attr(variant, "В.Отчёт"), orders)
 
+
 def add_discount(m, products, percent):
     code = encode(m, "Товары", LIST, products)
     with m.db:
@@ -201,18 +202,23 @@ def candidates(m, product):
 
 
 def show(m, u, limit, house):
-    print(f"\n{u}. Заказ, дом, количество")
+    print(f"\n{u}. Заказ | Дом | Количество | Товар")
     for order in storage.members(m, "Заказы"):
-        print(order, m.read(order, "Дом"), m.read(order, "Количество"))
+        print(order, m.read(order, "Дом"), m.read(order, "Количество"),
+              m.read(order, "Товар"), sep=" | ")
 
     def show_report(variant):
-        print(variant, select(m, variant, u), delivery(m, variant, u) or "нет строк")
+        orders = select(m, variant, u)
+        rows = report(m, m.attr(variant, "В.Отчёт"), orders)
+        print(" ", variant, "—", ", ".join(orders) or "нет строк")
+        for number, row in rows.items():
+            print(f"    Дом {number} | Заказов {row['Заказов']} | Всего {row['Количество']} шт.")
 
     count = (1, "Количество", GREATER, limit)
     replace(m, SUBSET, [count])
     replace(m, VARIANT, [count])
     print(f"Количество > {limit}. Подкатегория и два отчёта")
-    print(SUBSET, select(m, SUBSET, u))
+    print(" ", SUBSET, "—", ", ".join(select(m, SUBSET, u)) or "нет заказов")
     show_report(VARIANT)
     show_report(LINKED)
     print(f"Поднимем границу подкатегории до {limit + 1}")
@@ -222,7 +228,9 @@ def show(m, u, limit, house):
 
     for group, op in ((1, "И"), (2, "ИЛИ")):
         replace(m, VARIANT, [count, (group, "Дом", LIST, [house])])
-        print(f"Количество > {limit} {op} дом = {house}. У каждого заказа номера групп")
+        print(f"Количество > {limit} {op} дом = {house}")
+        for order, groups in select(m, VARIANT, u).items():
+            print(" ", order, "подошёл по группам", ", ".join(map(str, groups)))
         show_report(VARIANT)
 
     print("Пустой перечень товаров")
@@ -242,9 +250,8 @@ if __name__ == "__main__":
         model = example(installation)
         with closing(model.db):
             show(model, installation, args.limit, args.house)
-            if installation == "У2":
-                add_discount(model, ["Т1", "Т2"], 5)
-                add_discount(model, ["Т2", "Т3"], 7)
-                print("\nСкидка для перечня Т2, Т1, Т1 в процентах",
-                      exact_discount(model, ["Т2", "Т1", "Т1"]))
-                print("Для Т2 все пары (номер правила, процент)", candidates(model, "Т2"))
+            add_discount(model, ["Т1", "Т2"], 5)
+            add_discount(model, ["Т2", "Т3"], 7)
+            print("Скидка для перечня Т2, Т1, Т1 —", exact_discount(model, ["Т2", "Т1", "Т1"]), "%")
+            for number, rate in candidates(model, "Т2"):
+                print(f"  Т2 подходит под правило № {number} со скидкой {rate} %")

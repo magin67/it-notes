@@ -91,6 +91,27 @@ class OrderFilters(unittest.TestCase):
             self.assertEqual(sorted(select(m, VARIANT)), expected)
             self.assertEqual(len(conditions(m, VARIANT)), len(rows))
 
+    def test_universe_and_all_products_checked_today(self):
+        m = self.model()
+        today = [x for (x,) in m.rows("SELECT Ссылка FROM Товары")]
+        replace(m, SUBSET, [(1, "Товар", LIST, today)])
+        replace(m, VARIANT, [(1, "Товар", ANY, None)])
+        self.assertEqual(select(m, SUBSET), select(m, VARIANT))
+        # Дополняем и описание ссылок, и каталог рабочей копии. В З2 меняем товар.
+        with m.change():
+            m.register("Т4", "Товары")
+            m.db.execute("INSERT INTO Товары (Ссылка) VALUES ('Т4')")
+            m.db.execute("UPDATE остальные SET v='Т4' WHERE x='З2' AND p='Товар'")
+        self.assertEqual(sorted(select(m, SUBSET)), ["З1"])
+        self.assertEqual(sorted(select(m, VARIANT)), ["З1", "З2"])
+
+    def test_same_boundary_for_different_properties(self):
+        m = self.model()
+        replace(m, VARIANT, [COUNT])
+        self.assertEqual(list(select(m, VARIANT)), ["З2"])
+        replace(m, VARIANT, [(1, "Дом", GREATER, 7)])
+        self.assertEqual(select(m, VARIANT), {})
+
     def test_no_deduplication_by_quantity(self):
         m = self.model(second=7)
         replace(m, VARIANT, [HOUSE, (1, "Количество", LIST, [7])])
