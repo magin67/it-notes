@@ -47,6 +47,10 @@ class PropertyCalls(unittest.TestCase):
         self.assertEqual(len({s.category for s in shapes}), 6)
         self.assertEqual(len({s.category for s in shapes
                               if s.when.get("СА.Товар") in (r.FLOUR, "Мука ржаная")}), 1)
+        r.calculations(m, shapes)
+        self.assertTrue(m.fits("Мука ржаная", r.BY_PACKAGE))
+        self.assertFalse(m.fits(stock.CABLE, r.BY_PACKAGE))
+        self.assertFalse(m.fits("Чайник", r.BY_PACKAGE))
 
     def test_date_is_consumed_only_by_second_call(self):
         p = plan(self.m, "Расчёт остатка")
@@ -116,6 +120,14 @@ class StockReport(unittest.TestCase):
         self.assertEqual(self.m.db.total_changes, before)
         self.assertEqual(self.m.rows("SELECT Фасовка FROM Позиции"), [(BAG,)])
         self.assertEqual(r.report(self.m, end=DATES[0])[1], [(BAG, 1, 1)])
+
+    def test_scalar_and_table_at_one_date(self):
+        r.repack(self.m)
+        self.assertEqual(r.balance_on(self.m, DATES[1], pack=PACK), 25)
+        self.assertEqual(r.balance_on(self.m, DATES[1]), [(BAG, 0), (PACK, 25)])
+        self.assertEqual(r.balance_on(self.m, DATES[0]), [(BAG, 1), (PACK, 0)])
+        with self.assertRaisesRegex(ValueError, "Недопустимая фасовка"):
+            r.balance_on(self.m, DATES[0], pack="Бухта 100 м")
 
     def test_full_and_partial_context(self):
         r.repack(self.m)

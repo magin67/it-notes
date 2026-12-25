@@ -27,6 +27,7 @@ FIRST, LAST, MOVES = "Р.Начальный остаток", "Р.Конечны�
 REPORT = "Ведомость"
 SOURCE = "Источник строк"
 PACKS = "Допустимые фасовки"
+BY_PACKAGE = "Товары с аналитикой по складу и фасовке"
 DISPLAY = "Роль в отчёте"
 
 
@@ -54,6 +55,11 @@ def calculations(m, shapes):
     flour, = [s for s in shapes if s.when == {"Счёт": stock.ACCOUNT, "СА.Товар": FLOUR}]
     rest = {k: v for k, v in flour.inputs.items() if k not in ("Счёт", "Товар")}
     with m.change():
+        m.category(BY_PACKAGE)
+        for s in shapes:
+            if s.category == flour.category and s.when["Счёт"] == stock.ACCOUNT:
+                m.include(s.when["СА.Товар"], BY_PACKAGE)
+
         m.category("Даты")
         storage.attribute(m, "Даты", "Дт.Шаг", "Шаг", "Целые")
         for step, day in enumerate(DATES):
@@ -64,19 +70,19 @@ def calculations(m, shapes):
         pr.record(m, "Срез", "Ср.", {**rest, "Дата": "Даты"})
         pr.record(m, "За период", "П.", {**rest, "Начало": "Даты", "Конец": "Даты"})
         for p, owner, ctx, result in [
-            (POSITION, "Номенклатура", "Место хранения", "Позиции"),
+            (POSITION, BY_PACKAGE, "Место хранения", "Позиции"),
             ("Остаток позиции", "Позиции", "Даты", "Целые"),
-            (BALANCE, "Номенклатура", "Срез", "Целые"),
-            (COUNT, "Номенклатура", "За период", "Целые"),
+            (BALANCE, BY_PACKAGE, "Срез", "Целые"),
+            (COUNT, BY_PACKAGE, "За период", "Целые"),
             ("Разность", "Целые", "Целые", "Целые"),
-            (CHANGE, "Номенклатура", "За период", "Целые"),
+            (CHANGE, BY_PACKAGE, "За период", "Целые"),
         ]:
             m.prop(p, p, result)
             m.assign(owner, p, ctx)
 
-    generate(m, "Номенклатура", BALANCE, "Товар", "Расчёт остатка", "О",
+    generate(m, BY_PACKAGE, BALANCE, "Товар", "Расчёт остатка", "О",
              {"Позиция": POSITION})
-    generate(m, "Номенклатура", CHANGE, "Товар", "Расчёт изменения", "Р",
+    generate(m, BY_PACKAGE, CHANGE, "Товар", "Расчёт изменения", "Р",
              {"Начальный остаток": BALANCE, "Конечный остаток": BALANCE, COUNT: COUNT})
 
     with m.change():
@@ -169,16 +175,13 @@ class NotOpened(Exception):
     """Допустимая аналитика, по которой к моменту среза ещё не открыли позицию."""
 
 
-def calculate(m, start=DATES[0], end=DATES[2], *, product=FLOUR, warehouse=STORE,
-              pack=None, source=PACKS):
-    """Полный контекст возвращает запись. Свободная фасовка — таблицу с тем же расчётом."""
-    require(product == FLOUR, "В этом опыте расчёт настроен для муки")
+def stock_reader(m, product, warehouse):
+    """Общие для среза и периода операции. Кэш поиска живёт в пределах одного запроса."""
+    require(m.fits(product, BY_PACKAGE), "Для этого товара нужен другой состав аналитики")
     require(m.fits(warehouse, "Склады"), "Неизвестный склад")
     step = {d: m.attr(d, "Дт.Шаг") for d in storage.members(m, "Даты")}
-    require(start in step and end in step and step[start] <= step[end], "Неверный период")
     allowed = pr.project(m, PACKS, product)
     level = plan(m, "Расчёт остатка")
-    change = plan(m, "Расчёт изменения")
 
     @cache
     def lookup(item, store, package):
@@ -215,6 +218,29 @@ def calculate(m, start=DATES[0], end=DATES[2], *, product=FLOUR, warehouse=STORE
 
     methods = {POSITION: position, "Остаток позиции": balance, BALANCE: stock_level,
                COUNT: movement_count, "Разность": lambda final, initial: final - initial}
+    return step, allowed, methods
+
+
+def balance_on(m, date, *, product=FLOUR, warehouse=STORE, pack=None):
+    """Одно число при полной аналитике, пары (фасовка, остаток) при свободной фасовке."""
+    step, allowed, methods = stock_reader(m, product, warehouse)
+    require(date in step, "Неизвестная дата")
+
+    def value(package):
+        return methods[BALANCE](product, {"Ср.Склад": warehouse, "Ср.Фасовка": package, "Ср.Дата": date})
+
+    if pack is None:
+        return [(f, value(f)) for f in allowed]
+    require(pack in allowed, "Недопустимая фасовка")
+    return value(pack)
+
+
+def calculate(m, start=DATES[0], end=DATES[2], *, product=FLOUR, warehouse=STORE,
+              pack=None, source=PACKS):
+    """Полный контекст возвращает запись. Свободная фасовка — таблицу с тем же расчётом."""
+    step, allowed, methods = stock_reader(m, product, warehouse)
+    require(start in step and end in step and step[start] <= step[end], "Неверный период")
+    change = plan(m, "Расчёт изменения")
 
     def row(package):
         require(package in allowed, "Недопустимая фасовка")
