@@ -145,7 +145,7 @@ class Plan:
 
 
 def plan(m, category):
-    """Порядок зависит от ссылок на результаты, а не от порядка ввода описаний."""
+    """Восстанавливаем порядок вычислений по ссылкам на результаты."""
     shape = describe(m, category)
     require(not shape.referenced and len(shape.keys) == 1, "Нужна запись с одним ключом")
     inputs, = shape.keys
@@ -164,12 +164,15 @@ def plan(m, category):
                 f"Чужой аргумент или роль у {result}")
         owners = [a for a, r in rows if r == OWNER]
         require(len(owners) == 1, f"Нужен один владелец у {result}")
+        parts = dict(m.rows("SELECT x, v FROM fact WHERE p=? AND ctx=?", PART, result))
+        require(parts.keys() <= {a for a, r in rows if r == CONTEXT},
+                f"Лишний компонент контекста у {result}")
         owner = owners[0]
         expected = components(m, fixed_context(m, types[owner], prop))
         ctx = {}
         for a, role in rows:
             if role == CONTEXT:
-                part = m.read(a, PART, result)
+                part = parts.get(a)
                 require(part not in ctx, f"Повтор компонента у {result}")
                 ctx[part] = a
         require({k: types[a] for k, a in ctx.items()} == expected,
