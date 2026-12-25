@@ -27,8 +27,7 @@ ANY = "Универсум"
 def describe_filters(m, installation):
     """Ключ условия задаёт один ответ при полном контексте отбора."""
     with m.change():
-        for c in ("Подкатегории по свойствам", "Варианты отчётов", "Владельцы отбора",
-                  "Виды селекторов", "Товары"):
+        for c in ("Подкатегории по свойствам", "Варианты отчётов", "Владельцы отбора", "Товары"):
             m.category(c)
         for product in ("Т1", "Т2", "Т3"):
             m.register(product, "Товары")
@@ -49,7 +48,14 @@ def describe_filters(m, installation):
             m.field(variant, "В.Отчёт", "Доставка")
         for owner in (SUBSET, VARIANT, LINKED):
             m.include(owner, "Владельцы отбора")
+        m.put("Товары", "Таблица", "Товары", installation)
+    add_filter_projection(m, installation)
 
+
+def add_filter_projection(m, installation):
+    """Общая для опытов 23 и 24 проекция. Владельцев задаёт приложение."""
+    with m.change():
+        m.category("Виды селекторов")
         for kind in (GREATER, LIST, INTERVAL, ANY):
             m.register(kind, "Виды селекторов")
         context = {"Группа": "Целые", "Показатель": "Свойства"}
@@ -64,7 +70,7 @@ def describe_filters(m, installation):
                       {"Усл." + name: "Сел." + name for name in selector},
                       {"Усл." + name: "КО." + name for name in context})
         m.include(FILTER, "Однозначные проекции")
-        for c in ("Владельцы отбора", "Виды селекторов", "Условия отбора", "Товары"):
+        for c in ("Владельцы отбора", "Виды селекторов", "Условия отбора"):
             m.put(c, "Таблица", c, installation)
 
 
@@ -138,6 +144,23 @@ def conditions(m, owner, installation="У1", *, group=None, prop=None):
     return pr.project(m, FILTER, owner, ctx, installation=installation)
 
 
+def read_groups(m, owner, installation="У1"):
+    groups = {}
+    for ctx, selector in conditions(m, owner, installation):
+        prop = ctx["КО.Показатель"]
+        kind, raw = selector["Сел.Вид"], selector["Сел.Аргумент"]
+        arg = json.loads(raw)
+        require(encode(m, m.attr(prop, "С.Тип"), kind, arg) == raw,
+                f"Неканоническая запись селектора для {prop}")
+        groups.setdefault(ctx["КО.Группа"], []).append((prop, kind, arg))
+    return groups
+
+
+def matching_groups(groups, values):
+    return tuple(g for g, tests in groups.items()
+                 if all(matches(values[p], k, a) for p, k, a in tests))
+
+
 def select(m, owner, installation="У1"):
     """Каждый прошедший заказ и номера всех подходящих групп данного владельца."""
     if m.fits(owner, "Варианты отчётов"):
@@ -151,15 +174,7 @@ def select(m, owner, installation="У1"):
                 f"Неподдерживаемый источник {source}")
         orders = select(m, source, installation)
 
-    groups = {}
-    for ctx, selector in conditions(m, owner, installation):
-        prop = ctx["КО.Показатель"]
-        kind, raw = selector["Сел.Вид"], selector["Сел.Аргумент"]
-        arg = json.loads(raw)
-        require(encode(m, m.attr(prop, "С.Тип"), kind, arg) == raw,
-                f"Неканоническая запись селектора для {prop}")
-        groups.setdefault(ctx["КО.Группа"], []).append((prop, kind, arg))
-
+    groups = read_groups(m, owner, installation)
     # Сначала читаем каждый нужный показатель один раз на заказ.
     # В этом опыте нужны однозначные заполненные свойства с пустым контекстом.
     props = {p for group in groups.values() for p, _, _ in group}
@@ -170,8 +185,7 @@ def select(m, owner, installation="У1"):
             value = m.read(order, p)
             require(value is not None, f"Не заполнено {p} у {order}")
             values[p] = value
-        hits = tuple(g for g, tests in groups.items()
-                     if all(matches(values[p], k, a) for p, k, a in tests))
+        hits = matching_groups(groups, values)
         if hits or not groups:
             result[order] = hits
     return result
