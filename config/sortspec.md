@@ -22,6 +22,7 @@ sorting-spec: |-
     < a-z
 
   target-folder: content/ru/...
+  target-folder: content/ru/Категории и свойства/...
   /:files
     < a-z by-metadata: order
   /folders
