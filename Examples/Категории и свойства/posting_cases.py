@@ -32,7 +32,12 @@ def receipt(m, warehouse, pack, quantity):
         raise ValueError("Недопустимое сочетание")
     if type(quantity) is not int or quantity <= 0:
         raise ValueError("Ожидалось положительное целое количество")
-    # Среди разрешённых сочетаний только Основной. В опыте 24 он задан в post.
+    # Существующей записи должна отвечать ссылка. Новый номер должен быть свободен.
+    found = m.rows(units.EXACT, units.ACCOUNT, warehouse, stock.FLOUR, None, pack, None)
+    number = units.position(m, stock.FLOUR, pack=pack, warehouse=warehouse)
+    if bool(found) != m.fits(f"П{number}", "Позиции"):
+        raise ValueError("Не согласованы запись и ссылка позиции")
+    # В опыте 24 post находит эту строку по тому же ключу на Основном.
     stock.post(m, 1, pack, quantity)
 
 
@@ -50,6 +55,21 @@ def opening():
             m.register(north, "Склады")
         with rejected(ValueError, "Неверный результат О.Позиция"):
             stock.balance_on(m, stock.DATES[1], warehouse=north, pack=stock.PACK)
+
+    for missing in ("ссылка", "запись"):
+        m, _ = stock.example()
+        with closing(m.db):
+            with m.change():
+                if missing == "ссылка":
+                    units.position(m, stock.FLOUR, pack=stock.PACK)
+                else:
+                    m.register("П2", "Позиции")
+                    m.field("П2", "Пз.Открыта", 1)
+            with rejected(ValueError, "Не согласованы"), m.change():
+                receipt(m, stock.STORE, stock.PACK, 25)
+            assert m.rows("SELECT count(*) FROM Движения") == [(1,)]
+            assert m.fits("П2", "Позиции") == (missing == "запись")
+            assert bool(m.rows("SELECT 1 FROM Позиции WHERE Номер=2")) == (missing == "ссылка")
 
     m, _ = stock.example()
     with closing(m.db):
