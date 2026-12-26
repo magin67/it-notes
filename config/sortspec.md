@@ -17,6 +17,7 @@ sorting-spec: |-
   /folders Часть II. Значения свойств
   /folders Часть III. Описания данных
   /folders Часть IV. Механизм вычислений
+  /folders Часть V. Интерфейсы
   /folders Послесловие
   /folders Приложения
   /folders
