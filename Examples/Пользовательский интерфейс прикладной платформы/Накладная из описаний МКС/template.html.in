@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Расходная накладная · МКС</title>
+<style>
+body{margin:0;background:light-dark(#eef3f5,#101719);color-scheme:light dark}
+#app-shell{max-width:1160px;margin:clamp(0px,3vw,42px) auto;padding:0 clamp(0px,2vw,24px)}
+</style>
+</head>
+<body><div id="app-shell">
+<section id="mks-study" lang="ru" aria-label="Рабочая форма накладной">
+<style>@@STYLE@@</style>
+<div class="frame">
+  <header class="topline">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" width="31" height="31" fill="none" aria-hidden="true">
+        <rect rx="9" width="32" height="32" fill="var(--brand)"/>
+        <path d="M6 11l10-5 10 5-10 5z" fill="var(--on-brand)"/>
+        <path d="M6 16l10 5 10-5M6 21l10 5 10-5" stroke="var(--on-brand)" stroke-width="2.1" stroke-linejoin="round"/>
+      </svg>
+      <strong>МКС</strong>
+    </div>
+    <nav id="mnav" aria-label="Разделы опыта"></nav>
+    <label class="docpicker"><span class="sr">Накладная</span><select id="m-doc" aria-label="Накладная"></select></label>
+  </header>
+  <main id="m-page"></main>
+  <footer class="bottom"><span id="m-store"></span><a href="#demo" target="_blank" rel="noopener">Повторить на исходных данных ↗</a><span id="m-feedback" aria-live="polite"></span></footer>
+</div>
+<script type="application/json" id="m-model">@@MODEL@@</script>
+<script>
+(()=>{
+"use strict";
+@@ENGINE@@
+@@VIEW@@
+})();
+</script>
+</section>
+</div></body></html>

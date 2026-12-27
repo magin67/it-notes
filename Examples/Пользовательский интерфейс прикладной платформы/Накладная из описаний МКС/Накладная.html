@@ -1,0 +1,702 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Расходная накладная · МКС</title>
+<style>
+body{margin:0;background:light-dark(#eef3f5,#101719);color-scheme:light dark}
+#app-shell{max-width:1160px;margin:clamp(0px,3vw,42px) auto;padding:0 clamp(0px,2vw,24px)}
+</style>
+</head>
+<body><div id="app-shell">
+<section id="mks-study" lang="ru" aria-label="Рабочая форма накладной">
+<style>#mks-study{
+  --paper:light-dark(#fff,#182125);--wash:light-dark(#f5f8f9,#202b30);--dim:light-dark(#edf2f3,#273439);
+  --ink:light-dark(#192934,#e2edef);--mut:light-dark(#576a77,#a9bac1);--line:light-dark(#dce5e7,#36464c);
+  --brand:light-dark(#086753,#72dac0);--on-brand:light-dark(#fff,#062c23);--pale:light-dark(#e6f5f0,#173e36);
+  --alert:light-dark(#8d500b,#ffd089);--sand:light-dark(#fff4de,#40311f);
+  --red:light-dark(#ac342d,#ffb8af);--rose:light-dark(#fff0ec,#402723);
+  --m-shadow:light-dark(#143c4612,#0003);
+  container-type:inline-size;display:block;min-width:0;color:var(--ink);
+  font:14px/1.43 "Segoe UI",system-ui,sans-serif;letter-spacing:0;font-variant-numeric:tabular-nums;
+  text-align:left;--gap:clamp(14px,2.65cqi,30px)
+}
+#mks-study *{box-sizing:border-box}
+#mks-study :is(h1,h2,h3,p,fieldset){margin:0;padding:0;color:inherit;letter-spacing:normal;line-height:1.35}
+#mks-study .frame{background:var(--paper);border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 6px 28px var(--m-shadow)}
+#mks-study .topline,#mks-study .bottom,#mks-study .spread,#mks-study .row,#mks-study .brand,#mks-study nav,#mks-study .actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+#mks-study :is(.topline,.bottom,.spread){justify-content:space-between}
+#mks-study .topline{background:var(--wash);padding:12px var(--gap);border-bottom:1px solid var(--line);gap:12px}
+#mks-study .brand{font-size:18px;letter-spacing:.01em;color:var(--brand);gap:8px;flex-wrap:nowrap}
+#mks-study .brand strong{font-weight:720}
+#mks-study nav{gap:3px;margin-right:auto;margin-left:12px}
+#mks-study .bottom{padding:12px var(--gap);background:var(--wash);border-top:1px solid var(--line);color:var(--mut);font-size:12px;gap:5px}
+#mks-study #m-feedback{font-weight:600;color:var(--brand)}
+#mks-study main{display:block;padding:var(--gap);background:var(--paper)}
+#mks-study :is(button,select,input,textarea){
+  color:var(--ink);font:inherit;line-height:1.25;margin:0;letter-spacing:normal;
+  border-radius:7px;box-shadow:none;border:1px solid var(--line);background-color:var(--paper);padding:8px 10px;min-height:36px;min-width:0
+}
+#mks-study :is(select,input,textarea){width:100%;max-width:100%}
+#mks-study select{appearance:auto;padding-right:5px}
+#mks-study input[type=checkbox]{appearance:auto;min-width:17px;width:17px;min-height:17px;height:17px;accent-color:var(--brand);padding:0}
+#mks-study button{display:inline-flex;align-items:center;justify-content:center;gap:6px;font-weight:550;white-space:normal;text-decoration:none;flex-shrink:0}
+#mks-study button svg{width:16px;height:16px;flex:none;vertical-align:middle}
+#mks-study button:not(:disabled):hover,#mks-study select:hover{border-color:var(--brand);color:var(--brand);background:var(--pale)}
+#mks-study :is(button,input,select):disabled{opacity:.52;cursor:default}
+#mks-study .ghost,#mks-study nav button,#mks-study .quiet{background:none;border-color:transparent;color:var(--mut)}
+#mks-study nav button{border-radius:8px;padding-inline:12px;font-size:13px}
+#mks-study nav button[aria-pressed=true]{color:var(--brand);background:var(--paper);border-color:var(--line);box-shadow:0 1px 4px var(--m-shadow)}
+#mks-study button.main{background:var(--brand);color:var(--on-brand);border-color:var(--brand);padding-inline:16px}
+#mks-study button.main:not(:disabled):hover{background:color-mix(in srgb,var(--brand) 85%,var(--ink));color:var(--on-brand)}
+#mks-study .small{font-size:12px;min-height:27px;padding:3px 6px;border-radius:6px}
+#mks-study .icon{padding:5px;min-width:29px;min-height:29px}
+#mks-study .mini{padding:1px 3px;min-height:21px;border-radius:5px}
+#mks-study .mini svg{height:14px;width:14px}
+#mks-study .mini[aria-pressed=true]{color:var(--brand);background:var(--pale)}
+#mks-study .danger:hover{color:var(--red)!important;background:var(--rose)!important;border-color:var(--red)!important}
+#mks-study .docpicker{max-width:220px}
+#mks-study .docpicker select{font-weight:550;min-height:33px;font-size:13px;padding-block:5px}
+#mks-study h1{font-size:clamp(19px,2.65cqi,27px);font-weight:650;letter-spacing:-.026em}
+#mks-study h2{font-size:17px;font-weight:640;letter-spacing:-.012em}
+#mks-study h3{font-size:14px;font-weight:620}
+#mks-study .muted,#mks-study .hint{color:var(--mut)}
+#mks-study .hint,#mks-study .caption{font-size:12px}
+#mks-study .badge{font-size:12px;color:var(--brand);background:var(--pale);border-radius:5px;display:inline-flex;gap:5px;align-items:center;padding:3px 8px;font-weight:550}
+#mks-study .warn{background:var(--sand);color:var(--alert)}
+#mks-study .bad{background:var(--rose);color:var(--red)}
+#mks-study .meta{color:var(--mut);font-size:13px;margin-top:6px;gap:8px}
+#mks-study .meta label{display:flex;gap:5px;align-items:center}
+#mks-study .meta input{width:8em;padding:4px 6px;min-height:28px}
+#mks-study .meta input[type=date]{width:10.5em}
+#mks-study .fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 18px;margin-top:19px}
+#mks-study .label{min-height:23px;font-size:12.5px;display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:4px;flex-wrap:wrap;color:var(--mut);font-weight:560}
+#mks-study .label .row{gap:2px}
+#mks-study .origin{font-size:11px;margin-right:4px;color:var(--brand);font-weight:520}
+#mks-study .val{font-size:14px;padding:8px 11px;min-height:36px;border:1px solid transparent;border-radius:7px;background:var(--wash)}
+#mks-study .edited :is(select,input){background-color:var(--pale);border-color:color-mix(in srgb,var(--brand) 45%,var(--line))}
+#mks-study .need select{background-color:var(--sand);border-color:var(--alert)}
+#mks-study .invalid :is(input,select),#mks-study [aria-invalid=true]{background:var(--rose);border-color:var(--red);color:var(--red)}
+#mks-study .notice{padding:10px 13px;border-radius:8px;margin:14px 0 0;font-size:13px;line-height:1.5}
+#mks-study .notice p+p{margin-top:5px}
+#mks-study .notice.good{color:var(--brand);background:var(--pale)}
+#mks-study .panel{margin-top:22px;padding-top:19px;border-top:1px solid var(--line)}
+#mks-study .scroll{overflow-x:auto;max-width:100%;margin-top:12px;border:1px solid var(--line);border-radius:10px}
+#mks-study table{font:inherit;font-size:13px;border-collapse:collapse;table-layout:auto;background:var(--paper);width:100%;color:var(--ink);margin:0}
+#mks-study :is(th,td){padding:8px 10px;border:0;border-bottom:1px solid var(--line);text-align:left;white-space:normal;vertical-align:middle}
+#mks-study th{color:var(--mut);font-size:12px;font-weight:570;background:var(--wash);padding-block:10px}
+#mks-study tbody tr:last-child td{border-bottom:none}
+#mks-study tbody tr:hover td{background:color-mix(in srgb,var(--pale) 28%,var(--paper))}
+#mks-study td :is(select,input){min-height:32px;padding:6px;font-size:13px}
+#mks-study .items{min-width:695px;table-layout:fixed}
+#mks-study .items :is(td,th){padding:6px 7px}
+#mks-study .items th{padding-block:8px}
+#mks-study .items :is(th,td):first-child{padding-left:14px}
+#mks-study .items th button{font-size:12px;padding:3px 0;min-height:25px;text-align:inherit;color:inherit}
+#mks-study .num,#mks-study .num input{text-align:right}
+#mks-study .end{display:flex;flex-direction:column;align-items:flex-end;gap:1px}
+#mks-study .total{font-size:24px;font-weight:650;letter-spacing:-.03em;white-space:nowrap}
+#mks-study .totals{margin-top:17px;align-items:flex-end;gap:18px}
+#mks-study .comment{max-width:490px;min-width:180px;flex:1}
+#mks-study .cols2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:16px}
+#mks-study .check{display:flex;align-items:center;gap:9px;padding:7px 0;font-size:14px}
+#mks-study .matrix{text-align:center}
+#mks-study .matrix input{vertical-align:middle}
+#mks-study .matrix.yes{background:var(--pale)}
+#mks-study .strong{color:var(--brand);font-weight:620}
+#mks-study details{margin-top:14px}
+#mks-study summary{font-weight:580;padding:5px 0}
+#mks-study .sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@container (max-width:780px){
+ #mks-study .fields{gap:10px 14px}
+ #mks-study .topline{gap:8px}
+ #mks-study nav{margin-left:0}
+ #mks-study nav button{padding-inline:8px}
+ #mks-study .items{min-width:646px}
+ #mks-study .items :is(td,th){padding:5px 4px}
+ #mks-study .items :is(th,td):first-child{padding-left:8px}
+}
+@container (max-width:660px){
+ #mks-study nav{order:3;width:100%}
+ #mks-study nav button{flex:auto;min-width:0;padding:6px 4px}
+ #mks-study .fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #mks-study .cols2{grid-template-columns:1fr}
+ #mks-study .actions{margin-top:2px}
+ #mks-study .topline{padding-block:10px}
+ #mks-study .docpicker{max-width:58%}
+ #mks-study .meta{flex-wrap:wrap}
+}
+@container (max-width:430px){
+ #mks-study .fields{grid-template-columns:minmax(0,1fr);gap:9px}
+ #mks-study .comment{min-width:100%}
+ #mks-study .topline{gap:7px}
+ #mks-study .meta label{flex-wrap:wrap}
+ #mks-study .label{min-height:17px}
+ #mks-study .bottom{font-size:11px}
+ #mks-study .scroll{border-radius:7px}
+ #mks-study nav button{font-size:12px}
+}
+@media (pointer:coarse){
+ #mks-study :is(button,select,input,.small,.mini,.icon,td input,td select,nav button,.meta input,.items th button){min-height:44px}
+ #mks-study :is(.icon,.mini,input[type=checkbox]){min-width:44px}
+ #mks-study :is(input,select,td input,td select,.meta input){font-size:16px}
+ #mks-study .check input,#mks-study td input[type=checkbox]{min-height:24px;min-width:24px}
+ #mks-study .check{min-height:44px}
+}
+#mks-study .cursor-interaction:not(:disabled){cursor:pointer}
+#mks-study .bottom a{color:var(--brand);text-underline-offset:3px}
+#mks-study #m-feedback:empty{display:none}
+</style>
+<div class="frame">
+  <header class="topline">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" width="31" height="31" fill="none" aria-hidden="true">
+        <rect rx="9" width="32" height="32" fill="var(--brand)"/>
+        <path d="M6 11l10-5 10 5-10 5z" fill="var(--on-brand)"/>
+        <path d="M6 16l10 5 10-5M6 21l10 5 10-5" stroke="var(--on-brand)" stroke-width="2.1" stroke-linejoin="round"/>
+      </svg>
+      <strong>МКС</strong>
+    </div>
+    <nav id="mnav" aria-label="Разделы опыта"></nav>
+    <label class="docpicker"><span class="sr">Накладная</span><select id="m-doc" aria-label="Накладная"></select></label>
+  </header>
+  <main id="m-page"></main>
+  <footer class="bottom"><span id="m-store"></span><a href="#demo" target="_blank" rel="noopener">Повторить на исходных данных ↗</a><span id="m-feedback" aria-live="polite"></span></footer>
+</div>
+<script type="application/json" id="m-model">{"title":"Расходная накладная","category":"Накладные","fields":[{"id":"Н.Номер","title":"Номер","type":"Строки","ctx":null,"kind":"Текст","op":"Хранимое","order":1,"area":"Номер","required":true,"editable":true,"min":null,"max":null},{"id":"Н.Дата","title":"Дата","type":"Строки","ctx":null,"kind":"Дата","op":"Хранимое","order":2,"area":"Дата","required":true,"editable":true,"min":null,"max":null},{"id":"Н.Организация","title":"Организация","type":"Организации","ctx":null,"kind":"Справочник","op":"Хранимое","order":3,"area":null,"required":true,"editable":true,"min":null,"max":null},{"id":"Н.Покупатель","title":"Покупатель","type":"Контрагенты","ctx":null,"kind":"Справочник","op":"Хранимое","order":4,"area":null,"required":true,"editable":true,"min":null,"max":null},{"id":"Н.Плательщик","title":"Плательщик","type":"Контрагенты","ctx":null,"kind":"Справочник","op":"Хранимое","order":5,"area":null,"required":true,"editable":true,"min":null,"max":null},{"id":"Н.Договор","title":"Договор","type":"Договоры","ctx":null,"kind":"Справочник","op":"Хранимое","order":6,"area":null,"required":true,"editable":true,"min":null,"max":null},{"id":"Н.Склад","title":"Склад","type":"Склады","ctx":null,"kind":"Справочник","op":"Хранимое","order":7,"area":null,"required":true,"editable":true,"min":null,"max":null},{"id":"Н.Валюта","title":"Валюта","type":"Валюты","ctx":null,"kind":"Справочник","op":"Хранимое","order":8,"area":"Валюта","required":true,"editable":false,"min":null,"max":null},{"id":"Комментарий","title":"Комментарий","type":"Строки","ctx":"Пустой контекст","kind":"Текст","op":"Хранимое","order":100,"area":"Примечание","required":false,"editable":true,"min":null,"max":null}],"columns":[{"id":"П.Товар","title":"Товар","type":"Номенклатура","ctx":null,"kind":"Справочник","op":"Хранимое","order":9,"area":null,"required":true,"editable":true,"min":null,"max":null},{"id":"Грузовое место","title":"Грузовое место","type":"Целые","ctx":"Пустой контекст","kind":"Натуральное","op":"Хранимое","order":10,"area":null,"required":false,"editable":true,"min":1,"max":9999999},{"id":"Ед.","title":"Ед.","type":"Единицы","ctx":"Пустой контекст","kind":"Справочник","op":"Связь","order":11,"area":null,"required":false,"editable":false,"min":null,"max":null,"args":["П.Товар","Т.Единица"]},{"id":"П.Количество","title":"Количество","type":"Целые","ctx":null,"kind":"Натуральное","op":"Хранимое","order":12,"area":null,"required":true,"editable":true,"min":1,"max":1000000},{"id":"П.Цена","title":"Цена","type":"Целые","ctx":null,"kind":"Рубли","op":"Хранимое","order":13,"area":null,"required":true,"editable":true,"min":0,"max":100000000000},{"id":"Сумма","title":"Сумма","type":"Целые","ctx":"Пустой контекст","kind":"Рубли","op":"Умножение","order":14,"area":null,"required":false,"editable":true,"min":null,"max":null,"args":["П.Количество","П.Цена"]}],"lines":{"id":"Товары","title":"Товары","type":"Товарные позиции","ctx":"Ключи строк","kind":"Справочник","op":"Хранимое","order":100,"area":null,"required":false,"editable":true,"min":null,"max":null},"aggregate":{"id":"Сумма документа","title":"Сумма документа","type":"Целые","ctx":"Пустой контекст","kind":"Рубли","op":"Свёртка","order":100,"area":null,"required":false,"editable":false,"min":null,"max":null,"arg":"Сумма"},"refs":{"Организации":{"Мебель":{},"Фабрика":{}},"Контрагенты":{"Клуб":{},"Секция":{},"Школа":{}},"Договоры":{"Д1":{"Д.Контрагент":"Школа","Д.Организация":"Мебель","Д.Валюта":"RUB","Д.Номер":"17"},"Д2":{"Д.Контрагент":"Клуб","Д.Организация":"Мебель","Д.Валюта":"RUB","Д.Номер":"17"},"Д3":{"Д.Контрагент":"Клуб","Д.Организация":"Мебель","Д.Валюта":"RUB","Д.Номер":"18"},"Д4":{"Д.Контрагент":"Клуб","Д.Организация":"Мебель","Д.Валюта":"EUR","Д.Номер":"19"},"Д5":{"Д.Контрагент":"Клуб","Д.Организация":"Фабрика","Д.Валюта":"RUB","Д.Номер":"20"},"Д6":{"Д.Контрагент":"Клуб","Д.Организация":"Фабрика","Д.Валюта":"RUB","Д.Номер":"21"}},"Склады":{"Запасной":{"С.Организация":"Фабрика"},"Основной":{"С.Организация":"Мебель"},"Отгрузочный":{"С.Организация":"Фабрика"}},"Валюты":{"EUR":{},"RUB":{}},"Номенклатура":{"Стол":{"Т.Единица":"шт."},"Стул":{"Т.Единица":"шт."}},"Единицы":{"шт.":{}}},"docs":{"Н1":{"head":{"Н.Номер":"0017","Н.Дата":"2026-12-26","Н.Организация":"Мебель","Н.Покупатель":"Школа","Н.Плательщик":"Школа","Н.Договор":"Д1","Н.Склад":"Основной","Н.Валюта":"RUB","Комментарий":null},"rows":[{"key":"Н1.1","values":{"П.Товар":"Стол","Грузовое место":12,"П.Количество":2,"П.Цена":10000}},{"key":"Н1.2","values":{"П.Товар":"Стол","Грузовое место":15,"П.Количество":2,"П.Цена":10000}},{"key":"Н1.3","values":{"П.Товар":"Стул","Грузовое место":null,"П.Количество":4,"П.Цена":3000}}],"version":7,"origins":{}},"Н2":{"head":{"Н.Номер":"0018","Н.Дата":"2026-12-26","Н.Организация":"Мебель","Н.Покупатель":"Клуб","Н.Плательщик":"Клуб","Н.Договор":"Д2","Н.Склад":"Основной","Н.Валюта":"RUB","Комментарий":null},"rows":[{"key":"Н2.1","values":{"П.Товар":"Стол","Грузовое место":12,"П.Количество":2,"П.Цена":10000}},{"key":"Н2.2","values":{"П.Товар":"Стол","Грузовое место":15,"П.Количество":2,"П.Цена":10000}},{"key":"Н2.3","values":{"П.Товар":"Стул","Грузовое место":null,"П.Количество":4,"П.Цена":3000}}],"version":7,"origins":{}}},"bindings":[["Н.Договор","Д.Контрагент","Н.Покупатель"],["Н.Склад","С.Организация","Н.Организация"]],"equals":[["Н.Договор","Д.Организация","Н.Организация"],["Н.Договор","Д.Валюта","Н.Валюта"]],"relation":{"name":"Разрешённые отгрузки","fields":["Н.Договор","Н.Склад"],"pairs":[["Д1","Основной"],["Д2","Основной"],["Д3","Основной"],["Д4","Основной"],["Д5","Запасной"],["Д6","Отгрузочный"]],"roles":["Склады по договору","Договоры склада"]},"registers":[{"name":"Источник","cols":["Передан","Допустим","Замена","Способ вычисления"],"rows":[["Да","*","*","Проверить ввод"],["Нет","Да","*","Взять прежний"],["Нет","Нет","Нет","Конфликт"],["Нет","Нет","Да","Подобрать"]],"table":{"Да/Да/Да":["Проверить ввод",0],"Да/Да/Нет":["Проверить ввод",0],"Да/Нет/Да":["Проверить ввод",0],"Да/Нет/Нет":["Проверить ввод",0],"Нет/Да/Да":["Взять прежний",1],"Нет/Да/Нет":["Взять прежний",1],"Нет/Нет/Да":["Подобрать",3],"Нет/Нет/Нет":["Конфликт",2]},"codes":["В1","В2","В3","В4"]},{"name":"Требование","cols":["Число","История","Требуется"],"rows":[["*","*","Отказ"],["Один","*","Подставить"],["Больше","*","Выбор"],["Один","Вручную","Подтверждение"]],"table":{"Ноль/Расчёт":["Отказ",0],"Ноль/Вручную":["Отказ",0],"Один/Расчёт":["Подставить",1],"Один/Вручную":["Подтверждение",3],"Больше/Расчёт":["Выбор",2],"Больше/Вручную":["Выбор",2]},"codes":["Р0","Р1","Р2","Р3"]},{"name":"Исполнение","cols":["Требуется","Канал","Исполнить"],"rows":[["*","*","Отказ"],["Подставить","Диалог","Подставить"],["Выбор","Диалог","Выбор"],["Подтверждение","Диалог","Подтверждение"],["Подставить","Загрузка","Подставить"]],"table":{"Отказ/Диалог":["Отказ",0],"Отказ/Загрузка":["Отказ",0],"Подставить/Диалог":["Подставить",1],"Подставить/Загрузка":["Подставить",4],"Выбор/Диалог":["Выбор",2],"Выбор/Загрузка":["Отказ",0],"Подтверждение/Диалог":["Подтверждение",3],"Подтверждение/Загрузка":["Отказ",0]},"codes":["И0","И1","И2","И3","И4"]}],"pinned":"П.Цена","initial":"Н2","currencies":{"RUB":"₽","EUR":"€"}}</script>
+<script>
+(()=>{
+"use strict";
+/* Снимок МКС плоский. В движке нет имён документов, договоров, складов и товаров. */
+function createEngine(M) {
+  const copy=x=>JSON.parse(JSON.stringify(x));
+  const owns=(x,k)=>Object.prototype.hasOwnProperty.call(x,k);
+  const spec=Object.fromEntries([...M.fields,...M.columns].map(f=>[f.id,f]));
+  const keys=M.relation.fields;
+  const [first,last]=keys;
+  const ref=k=>M.refs[spec[k].type];
+  const product=M.columns.find(f=>f.id===M.aggregate.arg);
+  const fixed=()=>M.fields.filter(f=>!keys.includes(f.id));
+  const defaults=()=>({pairs:copy(M.relation.pairs),pin:M.pinned,hidden:[],sources:Object.fromEntries(M.bindings.map(([k,,src])=>[k,src])),manual:M.registers[1].rows[3].at(-1)});
+  function start(doc) {
+    return {delta:{},rows:copy(doc.rows),locks:{},confirmed:{},bad:{},seq:doc.rows.length};
+  }
+  function rule(level,...args) {
+    const reg=M.registers[level];
+    const result=reg.table[args.join('/')];
+    if(!result)throw Error('Не определён способ для '+args.join(', '));
+    return {value:result[0],index:result[1],key:reg.codes[result[1]]};
+  }
+  const yn=v=>v?'Да':'Нет';
+  function decision(given,valid,locked,n,origin,channel='Диалог',manual){
+    const source=rule(0,yn(given),yn(valid),yn(!locked));
+    const path=[source];
+    if(source.value!=='Подобрать')return {path,action:source.value};
+    const need=rule(1,n===0?'Ноль':n===1?'Один':'Больше',origin);
+    if(need.index===3&&manual)need.value=manual;
+    const via=rule(2,need.value,channel);
+    return {path:[source,need,via],action:via.value};
+  }
+  const constraints=cfg=>[...M.bindings.map(([k,a])=>[k,a,cfg.sources[k]]),...M.equals];
+  const textFor=(p)=>p.join(' / ');
+  function pairsFor(h,cfg) {
+    const conditions=constraints(cfg);
+    const good=[],audit=[];
+    for(const pair of cfg.pairs){
+      const state={...h,[first]:pair[0],[last]:pair[1]};
+      const failed=conditions.filter(([k,a,s])=>ref(k)[state[k]]?.[a]!==state[s]);
+      if(!failed.length)good.push(pair);
+      audit.push({pair,failed});
+    }
+    return {good,audit};
+  }
+  function evaluate(doc,draft,cfg) {
+    const delta=draft.delta, h={...doc.head,...delta}, status={},errors=[],pending=[];
+    const {good,audit}=pairsFor(h,cfg);
+    const given=k=>owns(delta,k);
+    const locked=k=>!!draft.locks[k];
+    const typed=k=>given(k)||locked(k);
+    const fits=(p,skip)=>keys.every((k,i)=>k===skip||!typed(k)||p[i]===h[k]);
+    const allowed=good.filter(p=>fits(p));
+    const oldStillPossible=keys.map((k,i)=>allowed.some(p=>p[i]===doc.head[k]));
+    const incompatibleOld=oldStillPossible.every(Boolean)&&!allowed.some(p=>keys.every((k,i)=>p[i]===doc.head[k]));
+    if(!allowed.length){
+      if(!good.length){
+        const base=cfg.pairs.length?audit:[];
+        let failed=base.length?base[0].failed.filter(c=>base.every(x=>x.failed.includes(c))):[];
+        const keysUsed=[...new Set((failed.length?failed:constraints(cfg)).map(c=>c[2]))];
+        errors.push('Нет разрешённых пар для выбранных условий. '+keysUsed.map(k=>spec[k].title+' — '+h[k]).join(', ')+'.');
+      }else{
+        errors.push('Указанные значения несовместимы. Снимите закрепление или освободите один из введённых реквизитов.');
+      }
+    }
+    for(const [i,k] of keys.entries()){
+      const choices=[...new Set(good.filter(p=>fits(p,k)).map(p=>p[i]))].sort((a,b)=>a.localeCompare(b,'ru'));
+      const projection=[...new Set(allowed.map(p=>p[i]))];
+      const prev=doc.head[k], origin=doc.origins[k]||'Расчёт';
+      const valid=oldStillPossible[i]&&!incompatibleOld;
+      const answer=decision(given(k),valid,locked(k),projection.length,origin,'Диалог',cfg.manual);
+      const batch=decision(given(k),valid,locked(k),projection.length,origin,'Загрузка',cfg.manual);
+      let value=null,source='',waiting=false;
+      if(given(k)){
+        value=delta[k];source='Ввод';
+      }else if(locked(k)){
+        value=prev;source='Закреплено';
+      }else if(answer.action==='Взять прежний'){
+        value=prev;source=origin==='Вручную'?'Вручную':'Сохранено';
+      }else if(answer.action==='Подставить'){
+        value=projection[0];source='Авто';
+      }else if(answer.action==='Подтверждение'){
+        value=projection[0];
+        waiting=draft.confirmed[k]!==value;
+        source=waiting?'Подтвердите':'Подтверждено';
+        if(waiting)pending.push(spec[k].title+' — подтвердите замену '+prev+' на '+value);
+      }else if(answer.action==='Выбор'){
+        source='Выбор';
+      }
+      h[k]=value;
+      status[k]={...answer,batch:batch.action,value,source,waiting,prev,given:given(k),locked:locked(k),choices,projection,origin};
+    }
+    if(allowed.length&&keys.some(k=>!h[k])){
+      const missing=keys.filter(k=>!h[k]).map(k=>spec[k].title);
+      pending.push('Выберите '+missing.map(x=>'«'+x+'»').join(' или ')+'.');
+    }
+    for(const f of fixed()){
+      if(f.required&&!String(h[f.id]??'').trim())errors.push('Заполните поле «'+f.title+'».');
+      if(f.area==='Дата'&&h[f.id]&&!/^\d{4}-\d\d-\d\d$/.test(h[f.id]))errors.push('Проверьте дату документа.');
+      if(f.kind==='Справочник'&&!owns(ref(f.id),h[f.id]))errors.push('Недопустимая ссылка в поле «'+f.title+'».');
+    }
+    const pair=keys.map(k=>h[k]);
+    if(pair.every(Boolean)&&allowed.length&&!allowed.some(p=>p.every((x,i)=>x===pair[i]))){
+      errors.push('Сочетание не разрешено. Проверьте оба значения.');
+    }
+    if(!draft.rows.length)errors.push('В накладной нужна хотя бы одна товарная позиция.');
+    for(const item of Object.values(draft.bad))errors.push(item.reason);
+    const total=draft.rows.reduce((s,r)=>s+read(r,M.aggregate.arg),0);
+    if(!Number.isSafeInteger(total))errors.push('Слишком большая сумма документа.');
+    const changed=Object.keys(delta).length>0||JSON.stringify(draft.rows)!==JSON.stringify(doc.rows)||
+      keys.some(k=>h[k]!==doc.head[k])||Object.keys(draft.bad).length>0;
+    return {h,status,good,allowed,audit,errors,pending,total,changed,ok:!errors.length&&!pending.length};
+  }
+  function change(d,k,v){
+    if(d.locks[k])return;
+    if(v===undefined)delete d.delta[k];
+    else d.delta[k]=v;
+    if(keys.includes(k)||M.fields.find(f=>f.id===k)?.kind==='Справочник')d.confirmed={};
+  }
+  function read(row,key){
+    const f=spec[key],v=row.values;
+    if(f.op==='Умножение')return v[f.args[0]]*v[f.args[1]];
+    if(f.op==='Связь')return ref(f.args[0])[v[f.args[0]]][f.args[1]];
+    return v[key];
+  }
+  const errKey=(id,key)=>id+'/'+key;
+  function editRow(d,id,key,raw,cfg){
+    const row=d.rows.find(r=>r.key===id), f=spec[key];
+    if(!row||!f?.editable)throw Error('Позиция недоступна.');
+    let dest=key,value=String(raw).trim(),message='';
+    const fail=reason=>{d.bad[errKey(id,key)]={id,key,raw,reason:'Строка '+(d.rows.indexOf(row)+1)+'. '+reason};return false};
+    if(!value&&!f.required&&f.op==='Хранимое')value=null;
+    else if(f.kind==='Справочник'){
+      if(!owns(ref(key),value))return fail('Выберите значение из списка.');
+    }else if(f.kind==='Натуральное'){
+      if(!/^\d+$/.test(value))return fail(f.title+' — нужно целое число.');
+      value=Number(value);
+    }else if(f.kind==='Рубли'){
+      const match=/^(\d{1,14})(?:[,.](\d{1,2}))?$/.exec(value.replace(/\s/g,''));
+      if(!match)return fail('Нужна неотрицательная сумма, не более двух цифр после запятой.');
+      value=Number(match[1])*100+Number((match[2]||'').padEnd(2,'0'));
+      if(!Number.isSafeInteger(value))return fail('Слишком большая сумма для точного расчёта.');
+    }
+    if(f.op==='Умножение'){
+      const pin=cfg.pin, divisor=row.values[pin];
+      dest=f.args.find(a=>a!==pin);
+      if(!divisor)return fail('При нулевой цене сумма не определяет количество. Введите количество напрямую.');
+      if(value%divisor)return fail(spec[dest].kind==='Натуральное'?'При этой цене не получается целое количество. Измените сумму.':'Цена не выражается целым числом копеек.');
+      value=value/divisor;
+    }
+    const limit=spec[dest];
+    if(value!=null&&limit.min!=null&&(value<limit.min||value>limit.max)){
+      const show=x=>(limit.kind==='Рубли'?x/100:x).toLocaleString('ru-RU');
+      return fail(limit.title+' — от '+show(limit.min)+' до '+show(limit.max)+'.');
+    }
+    const next={...row.values,[dest]:value};
+    if(!Number.isSafeInteger(read({values:next},product.id)))return fail('Слишком большая сумма строки.');
+    if(value!==row.values[dest])row.values=next;
+    delete d.bad[errKey(id,key)];
+    if(f.op==='Умножение')delete d.bad[errKey(id,dest)];
+    if(product.args.includes(key))delete d.bad[errKey(id,product.id)];
+    return true;
+  }
+  function add(d){
+    const vals={};
+    for(const f of M.columns.filter(f=>f.op==='Хранимое')){
+      vals[f.id]=!f.required?null:f.kind==='Справочник'?Object.keys(ref(f.id))[0]:f.kind==='Рубли'?0:1;
+    }
+    const key='new.'+(++d.seq);
+    d.rows.push({key,values:vals});
+    return key;
+  }
+  function remove(d,id){
+    d.rows=d.rows.filter(r=>r.key!==id);
+    for(const [k,v] of Object.entries(d.bad))if(v.id===id)delete d.bad[k];
+  }
+  function accept(doc,d,cfg,ver){
+    if(ver!==doc.version)throw Error('Версия документа изменилась. Сверьте изменения.');
+    const r=evaluate(doc,d,cfg);
+    if(!r.ok)throw Error([...r.errors,...r.pending].join(' '));
+    const origins={...doc.origins};
+    for(const k of keys){
+      if(owns(d.delta,k)||d.confirmed[k]===r.h[k])origins[k]='Вручную';
+      else if(r.h[k]!==doc.head[k])origins[k]='Расчёт';
+    }
+    return {head:copy(r.h),rows:copy(d.rows).map((o,i)=>({...o,key:'line.'+(i+1)})),origins,version:ver+1};
+  }
+  return {copy,spec,keys,first,last,ref,product,defaults,start,rule,decision,constraints,evaluate,change,read,errKey,editRow,add,remove,accept};
+}
+
+const root=document.getElementById('mks-study');
+const $=id=>root.querySelector('#'+id);
+const M=JSON.parse($('m-model').textContent);
+const E=createEngine(M);
+const {keys,first,last,spec}=E;
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const paths={
+ save:'M5 3h11l5 5v12H3V3h2z M7 3v6h9V3 M7 20v-7h10v7',
+ undo:'M3 11h11a6 6 0 1 1 0 12 M3 11l6-6 M3 11l6 6',
+ add:'M12 5v14M5 12h14', remove:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 11v5M14 11v5',
+ lock:'M6 10h12v11H6z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3',
+ open:'M6 10h12v11H6z M8 10V7a4 4 0 0 1 8 0 M12 14v3',
+ clear:'M6 6l12 12 M6 18L18 6', check:'M4 12l5 5L20 6',
+ file:'M6 3h8l5 5v13H6z M13 3v6h6 M9 13h7 M9 17h5',
+ grid:'M3 4h18v16H3z M3 9h18 M3 14h18 M10 4v16',
+ logic:'M3 3h6v6H3z M15 15h6v6h-6z M3 15h6v6H3z M6 9v6 M6 12h12v3'
+};
+const icon=name=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[name]+'"/></svg>';
+const fmt=(v,edit=false)=>edit?(v/100).toFixed(2).replace('.',','):new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(v/100);
+const options=(list,v,labels)=>list.map(x=>'<option value="'+esc(x)+'"'+(x===v?' selected':'')+'>'+esc(labels?.[x]??x)+'</option>').join('');
+const btn=(action,text,cls='',attrs='')=>'<button type="button" class="cursor-interaction '+cls+'" data-act="'+action+'" '+attrs+'>'+text+'</button>';
+const ico=(action,pic,name,extra='',cls='')=>btn(action,icon(pic),'ghost icon '+cls,'aria-label="'+esc(name)+'" title="'+esc(name)+'" '+extra);
+const area=a=>M.fields.find(f=>f.area===a);
+const number=area('Номер').id;
+const currency=area('Валюта').id;
+const comment=area('Примечание').id;
+const unit=()=>M.currencies[doc().head[currency]]||doc().head[currency];
+const allIds=Object.keys(M.docs);
+// В отдельном примере не читаем и не перезаписываем сохранённые документы.
+const demo=location.hash==='#demo';
+const storageName='it-notes.invoice.44.v1';
+let persist=!demo;
+const readLocal=()=>{if(!persist)return null;try{return JSON.parse(localStorage.getItem(storageName)||'null')}catch{persist=false;return null}};
+function fresh(){
+  return {schema:1,docs:E.copy(M.docs),cfg:E.defaults(),current:M.initial,drafts:{},section:0,sort:null};
+}
+function restore(input){
+  const def=fresh();
+  if(input?.schema!==1||!input.cfg||!allIds.includes(input.current))return def;
+  try{
+    for(const key of allIds)E.evaluate(input.docs[key],input.drafts?.[key]||E.start(input.docs[key]),input.cfg);
+    return {...def,...input};
+  }catch{return def}
+}
+let state=restore(readLocal());
+const doc=()=>state.docs[state.current];
+const current=()=>state.drafts[state.current]??(state.drafts[state.current]=E.start(doc()));
+const result=()=>E.evaluate(doc(),current(),state.cfg);
+const page=$('m-page');
+const picker=$('m-doc');
+let message='';
+function remember(){
+  if(persist){
+    try{localStorage.setItem(storageName,JSON.stringify({...state,drafts:{},section:0,sort:null}))}
+    catch{persist=false}
+  }
+}
+function note(s=''){message=s;$('m-feedback').textContent=s}
+function bar(){
+  const r=result();
+  const sections=[['file','Документ'],['grid','Макеты'],['logic','Расчёт']];
+  $('mnav').innerHTML=sections.map(([pic,t],i)=>btn('section',icon(pic)+t,'','data-index="'+i+'" aria-pressed="'+(state.section===i)+'"')).join('');
+  picker.innerHTML=allIds.map(id=>{
+    const mark=state.drafts[id]&&E.evaluate(state.docs[id],state.drafts[id],state.cfg).changed?' •':'';
+    return options([id],state.current,{[id]:id+' · № '+state.docs[id].head[number]+mark});
+  }).join('');
+  $('m-store').textContent=demo?'Повтор опыта · данные до перезагрузки':persist?'Учебные данные · на этом устройстве':'Учебные данные · до перезагрузки';
+  note(message);
+}
+function render(preserveFocus=false){
+  const active=preserveFocus&&root.contains(document.activeElement)?document.activeElement.id:null;
+  bar();
+  page.innerHTML=[documentPage,settingsPage,logicPage][state.section](result());
+  if(active)document.getElementById(active)?.focus({preventScroll:true});
+}
+function headField(f,r){
+  const k=f.id,h=r.h,s=r.status[k],v=h[k],i=M.fields.indexOf(f);
+  const id='mf'+i;
+  const flag=(s?.waiting||!v&&s)?'need':doc().head[k]!==v?'edited':'';
+  let control,aux='';
+  if(s){
+    aux='<span class="row"><span class="origin">'+esc(s.source)+'</span>';
+    if(s.given&&!s.locked)aux+=ico('release','clear','Снять ручной выбор. '+f.title,'data-field="'+k+'"','mini');
+    aux+=ico('lock',s.locked?'lock':'open',(s.locked?'Освободить':'Закрепить')+' · '+f.title,
+      'data-field="'+k+'" aria-pressed="'+s.locked+'" '+(!v?'disabled':''),'mini')+'</span>';
+  }
+  if(!f.editable){
+    control='<div class="val" id="'+id+'">'+esc(v)+(M.currencies[v]?' · '+esc(M.currencies[v]):'')+'</div>';
+  }else if(f.kind==='Справочник'){
+    const vals=s?[...s.choices]:Object.keys(E.ref(k));
+    if(v&&!vals.includes(v))vals.unshift(v);
+    const names={};
+    if(s){
+      const attrs=Object.keys(Object.values(E.ref(k))[0]||{});
+      if(attrs.length>1)for(const x of vals)names[x]=x+' · № '+E.ref(k)[x][attrs.at(-1)];
+      if(v&&!s.choices.includes(v))names[v]=v+' · недопустимо';
+    }
+    const empty=!v?'<option value="" selected disabled>'+(vals.length?'Выберите…':'Нет вариантов')+'</option>':'';
+    control='<select class="cursor-interaction" data-head="'+k+'" id="'+id+'" '+(s?.locked||!vals.length?'disabled':'')+'>'+empty+options(vals,v,names)+'</select>';
+  }else{
+    control='<input id="'+id+'" data-head="'+k+'" maxlength="140" value="'+esc(v)+'">';
+  }
+  return '<div class="'+flag+(s&&v&&!s.choices.includes(v)?' invalid':'')+'"><div class="label"><label for="'+id+'">'+esc(f.title)+'</label>'+aux+'</div>'+control+'</div>';
+}
+function notices(r){
+  const msgs=[...new Set([...r.errors,...r.pending])];
+  const buttons=keys.filter(k=>r.status[k].waiting).map(k=>btn('confirm',icon('check')+'Принять '+esc(r.h[k]),'small','data-field="'+k+'"')).join('');
+  if(msgs.length)return '<div class="notice '+(r.errors.length?'bad':'warn')+'" role="'+(r.errors.length?'alert':'status')+'">'+msgs.map(t=>'<p>'+esc(t)+'</p>').join('')+(buttons?'<div class="row" style="margin-top:6px">'+buttons+'</div>':'')+'</div>';
+  const changed=keys.filter(k=>r.status[k].source==='Авто').map(k=>spec[k].title+' — '+r.h[k]);
+  return changed.length?'<div class="notice good" role="status">Подставлено автоматически. '+esc(changed.join(' · '))+'</div>':'';
+}
+function documentPage(r){
+  const meta=M.fields.filter(f=>['Дата','Номер'].includes(f.area)).map(f=>'<label>'+f.title+' <input data-head="'+f.id+'" type="'+(f.area==='Дата'?'date':'text')+'" maxlength="18" value="'+esc(r.h[f.id])+'"></label>').join('');
+  return '<div class="spread"><div><div class="row"><h1>'+esc(M.title)+'</h1><span id="m-flag"></span></div><div class="row meta">'+meta+'</div></div>'+
+    '<div class="actions">'+btn('cancel',icon('undo')+'Отменить','ghost','id="m-cancel"')+btn('save',icon('save')+'Сохранить','main','id="m-save"')+'</div></div>'+
+    '<div class="fields">'+M.fields.filter(f=>!['Дата','Номер','Примечание'].includes(f.area)).map(f=>headField(f,r)).join('')+'</div>'+
+    '<div id="m-note" aria-live="polite">'+notices(r)+'</div>'+
+    '<div class="panel"><div class="spread"><div class="row"><h2>'+M.lines.title+'</h2><span class="badge">'+current().rows.length+'</span></div>'+
+    btn('add',icon('add')+'Добавить строку')+'</div><div class="scroll">'+itemsTable()+'</div></div>'+
+    '<div class="spread totals"><label class="comment"><span class="label">'+spec[comment].title+'</span><input data-head="'+comment+'" maxlength="140" placeholder="Необязательно" value="'+esc(r.h[comment])+'"></label>'+
+    '<div class="end"><span class="muted">'+esc(M.aggregate.title)+'</span><strong class="total" id="m-total" aria-live="polite"></strong></div></div>';
+}
+function refresh(r=result()){
+  if(state.section!==0)return;
+  $('m-total').textContent=fmt(r.total)+' '+unit();
+  $('m-note').innerHTML=notices(r);
+  $('m-flag').innerHTML='<span class="badge '+(!r.ok?'warn':'')+'">'+(!r.ok?'Проверка':r.changed?'Черновик':'Сохранено')+' · v'+doc().version+'</span>';
+  $('m-save').disabled=!r.ok||!r.changed;
+  $('m-cancel').disabled=!r.changed&&!Object.keys(current().locks).length;
+}
+function itemsTable(){
+  const cols=M.columns.filter(f=>!state.cfg.hidden.includes(f.id));
+  const sort=state.sort;
+  const d=current(),sorted=d.rows.slice();
+  if(sort)sorted.sort((a,b)=>{
+    const u=E.read(a,sort.id),v=E.read(b,sort.id);
+    return sort.sign*(typeof u==='number'||typeof v==='number'?(u??-1)-(v??-1):String(u||'').localeCompare(String(v||''),'ru'));
+  });
+  const sizes=cols.map(f=>f.op==='Связь'?7:f.kind==='Справочник'?21:!f.required&&f.op==='Хранимое'?15:f.op==='Умножение'?17:14);
+  const sum=sizes.reduce((x,y)=>x+y,0);
+  const title=f=>esc(f.title)+(f.kind==='Рубли'?', '+unit():'');
+  const numeric=f=>['Натуральное','Рубли'].includes(f.kind);
+  const header=cols.map(f=>{
+    const mode=sort?.id===f.id?sort.sign>0?'ascending':'descending':'none';
+    return '<th class="'+(numeric(f)?'num':'')+'" aria-sort="'+mode+'">'+btn('sort',title(f)+(mode==='none'?'':mode==='ascending'?' ↑':' ↓'),'ghost','data-field="'+f.id+'"')+'</th>';
+  }).join('');
+  return '<table class="items" aria-label="'+M.lines.title+'"><colgroup><col style="width:5%">'+sizes.map(n=>'<col style="width:'+(89*n/sum)+'%">').join('')+'<col style="width:6%"></colgroup><thead><tr><th>№</th>'+header+'<th aria-label="Действия"></th></tr></thead><tbody>'+
+    sorted.map(row=>{
+      const pos=d.rows.indexOf(row)+1;
+      const cells=cols.map(f=>{
+        const k=f.id,v=E.read(row,k),bad=d.bad[E.errKey(row.key,k)];
+        const attrs=' data-line="'+row.key+'" data-key="'+k+'" aria-label="'+f.title+', строка '+pos+'"';
+        const val=bad?bad.raw:f.kind==='Рубли'?fmt(v,true):v;
+        const cell=!f.editable?esc(val):f.kind==='Справочник'?'<select class="cursor-interaction"'+attrs+'>'+options(Object.keys(E.ref(k)),v)+'</select>':'<input inputmode="'+(f.kind==='Рубли'?'decimal':'numeric')+'" maxlength="18"'+attrs+' value="'+esc(val)+'" aria-invalid="'+!!bad+'">';
+        return '<td class="'+(numeric(f)?'num':'')+'">'+cell+'</td>';
+      }).join('');
+      return '<tr data-position="'+pos+'"><td class="muted">'+pos+'</td>'+cells+'<td>'+ico('remove','remove','Удалить строку '+pos,'data-pos="'+pos+'"','danger')+'</td></tr>';
+    }).join('')+'</tbody></table>';
+}
+function sectionTop(t){
+  return '<div class="spread"><h1>'+t+'</h1>'+btn('section',icon('file')+'К документу','main','data-index="0"')+'</div>';
+}
+function setting(id,label,body){
+  return '<label><span class="label">'+esc(label)+'</span><select class="cursor-interaction" data-config="'+id+'" id="cfg-'+id+'">'+body+'</select></label>';
+}
+const labelMap=list=>Object.fromEntries(list.map(k=>[k,spec[k].title]));
+function settingsPage(r){
+  const cfg=state.cfg, lefts=Object.keys(E.ref(first)),rights=Object.keys(E.ref(last));
+  const sourceFields=M.fields.filter(f=>f.type===spec[cfg.sources[first]].type).map(f=>f.id);
+  const warehouses=rights.map(t=>'<th class="matrix">'+esc(t)+'</th>').join('');
+  const matrix=lefts.map(u=>{
+    const values=Object.values(E.ref(first)[u]).slice(0,3);
+    const row=rights.map(v=>{
+      const yes=cfg.pairs.some(p=>p[0]===u&&p[1]===v);
+      return '<td class="matrix '+(yes?'yes':'')+'"><input class="cursor-interaction" type="checkbox" data-left="'+esc(u)+'" data-right="'+esc(v)+'" aria-label="'+esc(u+' · '+v)+'" '+(yes?'checked':'')+'></td>';
+    }).join('');
+    return '<tr><td><b>'+esc(u)+'</b></td><td class="muted">'+esc(values.join(' · '))+'</td>'+row+'</tr>';
+  }).join('');
+  const toggles=M.columns.filter(f=>f.op==='Связь'||(!f.required&&f.op==='Хранимое')).map(f=>{
+    return '<label class="check"><input class="cursor-interaction" type="checkbox" data-column="'+f.id+'" '+(cfg.hidden.includes(f.id)?'':'checked')+'>Показывать «'+esc(f.title)+'»</label>';
+  }).join('');
+  const source=setting('source','Источник владельца · '+spec[first].title,options(sourceFields,cfg.sources[first],labelMap(sourceFields)));
+  const pin=setting('pin','Что закреплено при вводе суммы',options(E.product.args,cfg.pin,labelMap(E.product.args)));
+  const manual=setting('manual','Единственная замена ручного значения · Р3',options(['Подтверждение','Подставить'],cfg.manual,{'Подтверждение':'Запрашивать подтверждение','Подставить':'Подставлять автоматически'}));
+  return sectionTop('Макеты')+'<div class="muted" style="margin-top:8px">Настройки действуют на обе накладные. Изменения видны сразу.</div>'+
+   '<div class="panel"><div class="spread"><h2>'+esc(M.relation.name)+'</h2><span class="badge">'+esc(M.relation.fields.map(k=>spec[k].title).join(' × '))+'</span></div>'+
+   '<div class="scroll"><table style="min-width:570px"><thead><tr><th>'+spec[first].title+'</th><th>Контрагент · Организация · Валюта</th>'+warehouses+'</tr></thead><tbody>'+matrix+'</tbody></table></div>'+
+   '<div class="row" style="margin-top:10px" aria-live="polite"><span class="muted">'+state.current+' · Возможные пары</span>'+summaryPairs(r.good)+'</div></div>'+
+   '<div class="cols2">'+source+pin+manual+'<div>'+toggles+'</div></div><div class="panel spread">'+
+   btn('defaults',icon('undo')+'Исходные настройки','ghost')+'<span class="hint">Документы сохраняются отдельно от макетов.</span></div>';
+}
+const summaryPairs=list=>list.length?list.map(p=>'<span class="badge">'+esc(p.join(' · '))+'</span>').join(''):'<span class="badge bad">Нет решений</span>';
+function logicPage(r){
+  const reg=M.registers;
+  const row=(a)=>'<tr>'+a.map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>';
+  const table=(heads,rows)=>'<div class="scroll"><table style="min-width:480px"><thead><tr>'+heads.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row).join('')+'</tbody></table></div>';
+  const describe=k=>spec[k]?.title||k;
+  const trace=keys.map(k=>{
+    const s=r.status[k];
+    const steps=s.path.map(a=>a.key+' → '+a.value);
+    const conflict=!r.allowed.length;
+    const verdict=conflict?'Несовместимо':s.value||s.projection.join(', ')||'—';
+    const batch=s.batch==='Проверить ввод'||s.batch==='Взять прежний'?'Принять':s.batch;
+    return [describe(k),s.prev+' · '+s.origin,steps.join(' / '),verdict,conflict?'Отказ':batch];
+  });
+  const rules=reg.map((t,i)=>'<details><summary class="cursor-interaction">'+esc(t.name)+' · '+t.rows.length+'</summary>'+
+    table(['Код',...t.cols],t.rows.map((row,j)=>[t.codes[j],...row.slice(0,-1),i===1&&j===3?state.cfg.manual:row.at(-1)]))+'</details>').join('');
+  const audit=r.audit.map(({pair,failed})=>{
+    const reason=failed.map(([k,a,s])=>{
+      const ref=pair[keys.indexOf(k)],actual=E.ref(k)[ref]?.[a];
+      return ref+' · '+a.slice(a.indexOf('.')+1)+' «'+actual+'» ≠ «'+r.h[s]+'»';
+    }).join(' / ');
+    return [...pair,reason||(!r.allowed.includes(pair)?'Ограничено ручным выбором':'Подходит')];
+  });
+  const bindings=E.constraints(state.cfg).map(([k,a,s])=>[k,a,s,r.h[s]]);
+  return sectionTop('Расчёт по описаниям')+'<div class="row" style="margin-top:14px">'+summaryPairs(r.allowed)+'</div>'+
+    '<div class="panel"><h2>Выбор способа</h2>'+table(['Вход','Было','Путь по регистрам','Результат','При загрузке'],trace)+'</div>'+
+    '<div class="panel"><h2>Проверка разрешённых пар</h2>'+table([spec[first].title,spec[last].title,'Результат'],audit)+'</div>'+
+    '<details><summary class="cursor-interaction">Подчинённость и равенства</summary>'+table(['Атрибут','По ссылке','Источник','Значение'],bindings)+'</details>'+
+    '<details><summary class="cursor-interaction">Атрибуты и свойства</summary>'+table(['Категория','Поле','Тип','Получение'],[...M.fields,...M.columns,M.aggregate].map(f=>[M.columns.includes(f)?M.lines.type:M.category,f.title,f.type,f.op+(f.args?' · '+f.args.join(', '):f.arg?' · '+f.arg:'')]))+'</details>'+
+    '<div class="panel"><h2>Регистры правил</h2>'+rules+'</div>';
+}
+function commit(){
+  const disk=readLocal();
+  if(disk?.docs&&disk.docs[state.current].version!==doc().version){
+    note('В другом окне уже есть новая версия. Текущая правка не записана.');return false;
+  }
+  if(disk?.cfg&&JSON.stringify(disk.cfg)!==JSON.stringify(state.cfg)){
+    note('Макеты изменены в другом окне. Обновите форму перед сохранением.');return false;
+  }
+  const id=state.current, next=E.accept(doc(),current(),state.cfg,doc().version);
+  if(disk)for(const key of allIds){
+    if(key===id||disk.docs[key].version===state.docs[key].version)continue;
+    if(state.drafts[key]&&E.evaluate(state.docs[key],state.drafts[key],state.cfg).changed){
+      note('Документ '+key+' был изменён в другом окне. Сначала сверьте правки.');return false;
+    }
+    state.docs[key]=disk.docs[key];delete state.drafts[key];
+  }
+  state.docs[id]=next;
+  delete state.drafts[id];
+  state.sort=null;
+  note('Сохранена версия '+next.version);
+  return true;
+}
+function updateConfig(){
+  for(const draft of Object.values(state.drafts))draft.confirmed={};
+  note('Макеты применены');
+  const disk=readLocal();
+  if(disk?.docs&&allIds.some(id=>state.docs[id].version!==disk.docs[id].version)){
+    note('Изменения макета действуют в этом окне. На устройстве есть более новая версия.');
+    return;
+  }
+  remember();
+}
+function normalizeRowInput(el,final){
+  const key=el.dataset.key,id=el.dataset.line, d=current(),row=d.rows.find(x=>x.key===id);
+  const good=E.editRow(d,id,key,el.value,state.cfg);
+  const tr=el.closest('tr');
+  for(const input of tr.querySelectorAll('input[data-line]')){
+    const k=input.dataset.key;
+    const invalid=d.bad[E.errKey(id,k)];
+    input.setAttribute('aria-invalid',String(!!invalid));
+    if(invalid||input===el&&!final)continue;
+    const val=E.read(row,k);
+    input.value=spec[k].kind==='Рубли'?fmt(val,true):val??'';
+  }
+  if(good&&spec[key].op==='Умножение')note('Сохранено значение поля «'+spec[state.cfg.pin].title+'»');
+  return good;
+}
+function paint(focus=false){render(focus);refresh()}
+root.addEventListener('input',e=>{
+  const el=e.target;
+  if(el.tagName!=='INPUT'||el.type==='checkbox')return;
+  note();
+  if(el.dataset.line)normalizeRowInput(el,false);
+  else if(el.dataset.head)E.change(current(),el.dataset.head,el.value);
+  else return;
+  refresh();
+});
+root.addEventListener('change',e=>{
+  const t=e.target,a=t.dataset,d=current();
+  if(t===picker){
+    state.current=t.value;state.sort=null;note();
+  }else if(a.head){
+    if(t.tagName==='INPUT'){refresh();return}
+    E.change(d,a.head,t.value);note();
+  }else if(a.line){
+    normalizeRowInput(t,true);
+    if(t.tagName==='INPUT'){refresh();return}
+  }else if(a.left){
+    const pair=[a.left,a.right];
+    if(t.checked)state.cfg.pairs.push(pair);
+    else state.cfg.pairs=state.cfg.pairs.filter(p=>p[0]!==a.left||p[1]!==a.right);
+    updateConfig();
+  }else if(a.column){
+    if(!t.checked&&Object.values(state.drafts).some(d=>Object.values(d.bad).some(e=>e.key===a.column))){
+      t.checked=true;note('Сначала исправьте ошибку в этой колонке.');return;
+    }
+    state.cfg.hidden=state.cfg.hidden.filter(k=>k!==a.column);
+    if(!t.checked)state.cfg.hidden.push(a.column);
+    updateConfig();
+  }else if(a.config){
+    if(a.config==='source')state.cfg.sources[first]=t.value;
+    else state.cfg[a.config]=t.value;
+    updateConfig();
+  }else return;
+  paint(true);
+});
+root.addEventListener('click',e=>{
+  const el=e.target.closest('button[data-act]');
+  if(!el||el.disabled)return;
+  const {act,field:k,index,pos}=el.dataset,d=current(),r=result();
+  note();
+  switch(act){
+    case 'section':state.section=Number(index);break;
+    case 'release':E.change(d,k,undefined);break;
+    case 'lock':
+      if(d.locks[k])delete d.locks[k];
+      else{
+        if(r.h[k]!==doc().head[k]&&!r.status[k].given)E.change(d,k,r.h[k]);
+        d.locks[k]=true;
+      }
+      break;
+    case 'confirm':d.confirmed[k]=r.h[k];break;
+    case 'sort':
+      state.sort=state.sort?.id===k?(state.sort.sign===1?{id:k,sign:-1}:null):{id:k,sign:1};
+      break;
+    case 'add':E.add(d);state.sort=null;break;
+    case 'remove':E.remove(d,d.rows[+pos-1].key);break;
+    case 'cancel':delete state.drafts[state.current];state.sort=null;note('Правка отменена');break;
+    case 'defaults':state.cfg=E.defaults();updateConfig();break;
+    case 'save':
+      try{if(!commit())return;remember()}catch(error){note(error.message);return}
+      break;
+  }
+  paint();
+});
+paint();
+
+})();
+</script>
+</section>
+</div></body></html>
