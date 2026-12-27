@@ -11,6 +11,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 CASES = {
     "flow": (1040, 940),
+    "lesson": (1040, 940),
     "settings": (800, 980),
     "trace": (940, 1090),
     "mobile": (540, 1290),  # сценарий ограничивает ширину самой формы до 320 пикселей

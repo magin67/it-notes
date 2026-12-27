@@ -41,6 +41,34 @@
     return result()
   }
   if(CASE==='trace'){org();set(w,y);tab(2);return result()}
+  if(CASE==='lesson'){
+    // Три опыта из заметки 44 с проверкой числа доступных значений.
+    const choices=k=>[...get(f(k)).options].map(o=>o.value).filter(Boolean).sort().join('/');
+    org();set(d,a);derived();
+    tab(1);click(three);tab(0);
+    assert(val(w)===''&&choices(w)===[x,y].join('/'),'для Д5 появилось два склада');
+    click('[data-act="release"][data-field="Н.Договор"]');
+    set(w,y);
+    assert(val(d)===''&&choices(d)===[a,b].join('/'),'по складу доступны два договора');
+    tab(1);click('[data-left="Д5"][data-right="Основной"]');tab(0);
+    click('[data-act="release"][data-field="Н.Склад"]');
+    set(d,a);
+    assert(choices(w)===[x,y].join('/'),'условие организации действует и после разрешения');
+    tab(1);click('[data-act="defaults"]');tab(0);
+    click('#m-cancel');
+    org();set(w,x);derived();click('#m-save');
+    set('Организация','Мебель');set('Покупатель','Школа');
+    assert(val(d)==='Д1'&&val(w)==='Основной','возврат к договору и складу «Мебели»');
+    assert(!$('[data-act="confirm"][data-field="Н.Договор"]'),'Д5 был вычислен');
+    assert(get('#m-save').disabled&&$('[data-act="confirm"][data-field="Н.Склад"]'),'подтверждение замены ручного склада');
+    click('[data-act="confirm"][data-field="Н.Склад"]');
+    assert(!get('#m-save').disabled,'подтверждение склада завершает подбор');
+    put('#m-doc','Н1');
+    tab(1);put('#cfg-pin','П.Количество');tab(0);
+    put(pos(2,'Сумма'),'250');
+    assert(total()==='570,00 ₽'&&get(pos(2,'П.Цена')).value==='125,00','два стола по 125');
+    return result();
+  }
   if(CASE==='demo'){
     const storageName='it-notes.invoice.44.v1';
     assert(get('#m-store').textContent.includes('Повтор опыта'),'временный режим');
@@ -103,7 +131,8 @@
   set('Покупатель','Секция');assert(get('#m-save').disabled,'нет вариантов');click('#m-cancel');
   put('#m-doc','Н2');org();set(d,a);click('#m-save');
   set('Организация','Мебель');set('Покупатель','Школа');
-  assert(get('#m-save').disabled&&$('[data-act=confirm]'),'защита вручную');
+  assert(get('#m-save').disabled&&$('[data-act="confirm"][data-field="Н.Договор"]'),'защита ручного договора');
+  assert(!$('[data-act="confirm"][data-field="Н.Склад"]'),'склад был вычислен');
   click('[data-act=confirm]');assert(!get('#m-save').disabled,'подтвердили');
   click('#m-cancel');
   set('Организация','Мебель');set('Покупатель','Школа');
