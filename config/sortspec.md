@@ -20,6 +20,7 @@ sorting-spec: |-
   /folders Часть V. Интерфейсы
   /folders Часть VI. Клиент и серверы
   /folders Послесловие
+  /folders Часть VII. Модульные решения
   /folders Приложения
   /folders
     < a-z
