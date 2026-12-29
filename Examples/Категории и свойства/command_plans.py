@@ -251,6 +251,7 @@ def perform(m, node, args):
                          (value, x, node.prop, context[0] if context else "()"))
         return value
     if node.kind == FORMAT:
+        require(None not in args, "Для талона нужны надпись и номер стола")
         return f"{args[0]} — стол {args[1]}"
     if node.kind == LAST:
         rows = m.rows("SELECT raw, family, given_name, patronymic FROM current_name WHERE x=?", args[0])

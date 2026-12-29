@@ -3,6 +3,7 @@
 import sqlite3
 import unittest
 from dataclasses import replace
+from itertools import combinations
 
 import command_plans as c
 from lunch import BORIS, TODAY, TOMORROW
@@ -48,6 +49,23 @@ class CommandPlans(unittest.TestCase):
             self.assertEqual(new.source, old.source)
             self.assertEqual(old.steps != new.steps, cmd not in (c.COPY, c.TABLE))
             self.assertFalse(any(n.prop == FULL_NAME for n in new.steps))
+
+    def test_forward_search_agrees_with_commands_for_all_128_cases(self):
+        # Контроль в обратном направлении. Начинаем с результатов команд Р3.
+        accesses = [(c.READ, p) for p in (FULL_NAME, TABLE_NO, ISSUED, c.CODE)]
+        accesses += [(c.WRITE, FULL_NAME), (c.WRITE, ISSUED)]
+        for field in (FULL_NAME, c.CODE):
+            c.select_field(self.m, field)
+            g = c.graph(self.m)
+            used = {cmd: {(s.kind, s.prop) for s in c.plan(g, cmd, V3).steps if s.prop}
+                    for cmd in g.goals}
+            for size in range(len(accesses) + 1):
+                for changes in combinations(accesses, size):
+                    expected = {(cmd, key) for cmd in used for key in used[cmd].intersection(changes)}
+                    paths = c.affected(g, changes)
+                    self.assertEqual(set(paths), expected, (field, changes))
+                    for (cmd, key), path in paths.items():
+                        self.assertEqual(path[-1], g.goals[cmd])
 
     def test_preflight_and_data_and_descriptions(self):
         m = self.m
@@ -119,6 +137,17 @@ class CommandPlans(unittest.TestCase):
         self.assertEqual(c.run(m, envelope, {c.PERSON: KIM}), "Ким Анна Мария")
         c.run(m, c.plan(self.g, c.LOAD, V4), {c.PERSON: BORIS, c.LINE: "Белов Б."})
         self.assertEqual(c.run(m, envelope, {c.PERSON: BORIS}), "Белов Б.")
+
+    def test_valid_plan_cannot_issue_a_ticket_without_table_number(self):
+        m = self.m
+        issue = c.plan(self.g, c.ISSUE, V4)
+        upgrade(m, VERIFIED)
+        with self.assertRaisesRegex(ValueError, "номер стола"):
+            c.run(m, issue, {c.PERSON: KIM, c.DAY: TODAY})
+        self.assertIsNone(m.read(KIM, ISSUED, TODAY))
+        with m.change():
+            m.put(KIM, TABLE_NO, 8, TODAY)
+        self.assertEqual(c.run(m, issue, {c.PERSON: KIM, c.DAY: TODAY}), "Ким Анна Мария — стол 8")
 
     def test_new_field_reduces_impact_and_invalidates_only_users_of_setting(self):
         m = self.m
