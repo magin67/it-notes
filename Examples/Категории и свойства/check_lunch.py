@@ -4,9 +4,9 @@ import sqlite3
 import unittest
 from itertools import product
 
-from lunch import (ANNA, BORIS, VERA, BY_REQUEST, HOTEL, INCLUDED, KITCHEN, TODAY,
-                   TOMORROW, add_rule, cancel, installation, recipients, register)
-from projections import project
+from lunch import (ANNA, BORIS, VERA, BY_REQUEST, HOTEL, INCLUDED, KITCHEN, LUNCH,
+                   RULES, TODAY, TOMORROW, add_rule, cancel, installation, recipients, register)
+from projections import project, projection
 from storage import members
 
 
@@ -23,6 +23,8 @@ class Lunch(unittest.TestCase):
     def test_hotel_alone(self):
         with installation(HOTEL) as m:
             self.check_absent(m, KITCHEN)
+            self.assertFalse(m.fits(LUNCH, "Свойства"))
+            self.assertFalse(m.fits(RULES, "Категории"))
             register(m, HOTEL, TODAY, ANNA, BORIS)
             self.assertEqual(project(m, HOTEL.prop, TODAY), [ANNA, BORIS])
 
@@ -33,9 +35,46 @@ class Lunch(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Проживают"):
                 add_rule(m, INCLUDED, KITCHEN.prop, HOTEL.prop)
             self.assertFalse(m.fits(INCLUDED, "Категории"))
+            self.assertEqual(members(m, RULES), [BY_REQUEST])
             self.assertEqual(members(m, INCLUDED), [])
             register(m, KITCHEN, TODAY, BORIS, VERA)
             self.assertEqual(recipients(m, TODAY, BY_REQUEST), [BORIS, VERA])
+
+    def test_rule_is_the_context_and_needs_people_by_day(self):
+        with installation(KITCHEN) as m:
+            add_rule(m, BY_REQUEST, KITCHEN.prop)
+            with m.change():
+                projection(m, "Дни обедов", "Заявки", "Заявки.Человек", "Заявки.День")
+            with self.assertRaisesRegex(ValueError, "людей по дню"):
+                add_rule(m, INCLUDED, KITCHEN.prop, "Дни обедов")
+            self.assertEqual(members(m, RULES), [BY_REQUEST])
+            with self.assertRaisesRegex(ValueError, "контекст"):
+                recipients(m, TODAY, INCLUDED)
+            self.assertEqual(recipients(m, TODAY, BY_REQUEST), [])
+
+    def test_two_people_with_the_same_name(self):
+        people = ((BORIS, "Борис"), ("Ф4", "Борис"))
+        with installation(HOTEL, KITCHEN, people=people) as m:
+            both_rules(m)
+            register(m, HOTEL, TODAY, BORIS)
+            register(m, KITCHEN, TODAY, BORIS, "Ф4")
+            self.assertEqual(recipients(m, TODAY, INCLUDED), [BORIS, "Ф4"])
+
+    def test_rules_preserve_the_source_descriptions(self):
+        def descriptions(m):
+            return {table: set(m.rows(f"SELECT * FROM {table}"))
+                    for table in ("ref", "field", "extra", "assignment", "fact", "sqlite_master")}
+
+        with installation(HOTEL, KITCHEN) as m:
+            before = descriptions(m)
+            both_rules(m)
+            after = descriptions(m)
+            for table in ("ref", "field", "extra"):
+                self.assertLessEqual(before[table], after[table], table)
+            for table in ("assignment", "fact", "sqlite_master"):
+                self.assertEqual(before[table], after[table], table)
+            self.assertEqual(members(m, BY_REQUEST), [KITCHEN.prop])
+            self.assertEqual(members(m, INCLUDED), sorted([KITCHEN.prop, HOTEL.prop]))
 
     def test_empty_hotel_and_cancellations(self):
         with installation(HOTEL, KITCHEN) as m:
