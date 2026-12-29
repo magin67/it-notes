@@ -6,7 +6,8 @@ from itertools import product
 
 from camp_lunch import (CALENDAR, ROSTER, S1, S2, GLEB, PEOPLE_IN_EXAMPLE,
                         SHIFT_DAYS, PARTICIPANTS, ON_DAY, DAILY, PAIRS, FIRST,
-                        SECOND, add_camp, add_daily, by_shifts, fill)
+                        SECOND, AT_LUNCH, add_camp, add_daily, add_meal_calendar,
+                        by_shifts, fill)
 from lunch import (ANNA, BORIS, VERA, TODAY, TOMORROW, KITCHEN, HOTEL, INCLUDED,
                    BY_REQUEST, RULES, add_rule, cancel, installation, recipients, register)
 from projections import project
@@ -90,6 +91,29 @@ class CampLunch(unittest.TestCase):
                 m.db.execute('DELETE FROM "Календарь смен" WHERE День=?', (TODAY,))
             self.assertEqual(project(m, DAILY, TODAY), [])
             self.assertEqual(recipients(m, TODAY, INCLUDED), [BORIS, GLEB])
+
+    def test_arrival_after_lunch_keeps_the_day(self):
+        with installation(KITCHEN, people=PEOPLE_IN_EXAMPLE) as m:
+            add_camp(m)
+            fill(m)
+            add_meal_calendar(m)
+            add_daily(m, first=AT_LUNCH)
+            add_rule(m, INCLUDED, KITCHEN.prop, DAILY)
+            sql = 'INSERT INTO "Без обеда" (Смена, День) VALUES (?, ?)'
+            with self.assertRaises(sqlite3.IntegrityError), m.db:
+                m.db.execute(sql, (S1, TOMORROW))  # Такого дня у С1 нет.
+            with m.db:
+                m.db.execute(sql, (S2, TODAY))
+            self.assertEqual(project(m, ON_DAY, TODAY), [S1, S2])
+            self.assertEqual(project(m, AT_LUNCH, TODAY), [S1])
+            self.assertEqual(project(m, SHIFT_DAYS, S2), [TODAY, TOMORROW])
+            self.assertEqual(by_shifts(m, TODAY), [ANNA, BORIS, VERA])
+            self.assertEqual(by_shifts(m, TODAY, AT_LUNCH), [ANNA, BORIS])
+            self.assertEqual(recipients(m, TODAY, INCLUDED), [ANNA, BORIS, GLEB])
+            self.assertEqual(recipients(m, TOMORROW, INCLUDED), [BORIS, VERA])
+            with m.db:
+                m.db.execute('DELETE FROM "Календарь смен" WHERE Смена=? AND День=?', (S2, TODAY))
+            self.assertEqual(m.rows('SELECT * FROM "Без обеда"'), [])
 
     def test_each_basis_can_disappear_separately(self):
         with installation(KITCHEN, people=PEOPLE_IN_EXAMPLE) as m:

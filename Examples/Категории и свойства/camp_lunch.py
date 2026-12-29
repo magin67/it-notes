@@ -46,6 +46,7 @@ def add_camp(m):
 
 # Дополнение. У новой проекции два атрибута со ссылками на исходные свойства.
 ON_DAY = "Смены дня"
+AT_LUNCH = "Смены на обеде"
 DAILY = "Участники на день"
 PAIRS = "Участия по дням"
 COMPOSED = "Композиции двух проекций"
@@ -84,7 +85,31 @@ def create_view(m, prop):
     m.db.execute(f"SELECT * FROM {view} LIMIT 0")
 
 
-def add_daily(m, second=PARTICIPANTS):
+def add_meal_calendar(m):
+    """Для заезда после обеда храним только исключения из календаря смен."""
+    with m.change():
+        record(m, "Без обеда", "Б.", {"Смена": SHIFTS, "День": DAYS})
+        m.put("Без обеда", "Таблица", "Без обеда", "У1")
+        # Исключение относится к существующей паре, поэтому ключ внешний и составной.
+        m.db.execute("""
+            CREATE TABLE "Без обеда" (
+                Смена TEXT NOT NULL, День TEXT NOT NULL, PRIMARY KEY (Смена, День),
+                FOREIGN KEY (Смена, День) REFERENCES "Календарь смен" (Смена, День)
+                    ON DELETE CASCADE
+            ) WITHOUT ROWID
+        """)
+        record(m, "Календарь обедов", "О.", {"Смена": SHIFTS, "День": DAYS})
+        projection(m, AT_LUNCH, "Календарь обедов", "О.День", "О.Смена")
+        m.put("Календарь обедов", "Таблица", "Календарь обедов", "У1")
+        m.db.execute("""
+            CREATE VIEW "Календарь обедов" AS
+            SELECT Смена, День FROM "Календарь смен"
+            EXCEPT
+            SELECT Смена, День FROM "Без обеда"
+        """)
+
+
+def add_daily(m, *, first=ON_DAY, second=PARTICIPANTS):
     """Дописываем обратную проекцию и описание двух последовательных обращений."""
     with m.change():
         _, shift, day = columns(m, SHIFT_DAYS)
@@ -97,15 +122,15 @@ def add_daily(m, second=PARTICIPANTS):
         for a in (FIRST, SECOND):
             attribute(m, COMPOSED, a, a, "Проекции")
         m.include(DAILY, COMPOSED)
-        m.field(DAILY, FIRST, ON_DAY)
+        m.field(DAILY, FIRST, first)
         m.field(DAILY, SECOND, second)
         create_view(m, DAILY)
 
 
-def by_shifts(m, day):
-    """Для сверки выполним оба обращения по очереди без представления."""
+def by_shifts(m, day, first=ON_DAY):
+    """Проверка без обращения к «Участникам на день»."""
     people = set()
-    for shift in project(m, ON_DAY, day):
+    for shift in project(m, first, day):
         people.update(project(m, PARTICIPANTS, shift))
     return sorted(people)
 
@@ -121,6 +146,8 @@ def fill(m):
 
 def show(m, day):
     print(f"{day}. Смены —", ", ".join(project(m, ON_DAY, day)) or "нет")
+    if m.attr(DAILY, FIRST) == AT_LUNCH:
+        print("  Из них обедают —", ", ".join(project(m, AT_LUNCH, day)) or "нет")
     for rule in (BY_REQUEST, INCLUDED):
         people = recipients(m, day, rule)
         names = ", ".join(m.attr(x, NAME) for x in people)
@@ -143,6 +170,19 @@ def main():
         print("Начало второй смены перенесли на Д2")
         with m.db:
             m.db.execute('DELETE FROM "Календарь смен" WHERE Смена=? AND День=?', (S2, TODAY))
+        for day in (TODAY, TOMORROW):
+            show(m, day)
+
+    print("Другой вариант. Вторая смена заезжает в Д1 после обеда")
+    with installation(KITCHEN, people=PEOPLE_IN_EXAMPLE) as m:
+        add_camp(m)
+        fill(m)
+        add_meal_calendar(m)
+        add_daily(m, first=AT_LUNCH)
+        add_rule(m, BY_REQUEST, KITCHEN.prop)
+        add_rule(m, INCLUDED, KITCHEN.prop, DAILY)
+        with m.db:
+            m.db.execute('INSERT INTO "Без обеда" (Смена, День) VALUES (?, ?)', (S2, TODAY))
         for day in (TODAY, TOMORROW):
             show(m, day)
 
