@@ -19,8 +19,8 @@ sorting-spec: |-
   /folders Часть IV. Механизм вычислений
   /folders Часть V. Интерфейсы
   /folders Часть VI. Клиент и серверы
-  /folders Послесловие
   /folders Часть VII. Модульные решения
+  /folders Послесловие
   /folders Приложения
   /folders
     < a-z
