@@ -142,7 +142,7 @@ def apply(m, proposal, edition):
         save_edition(m, edition, p.edition, dict.fromkeys(sorted(p.moved), p.module),
                      "Разработчик Б", "2026-04-10 09:00")
         # Действующая установка содержит все описания и может скрыть пропуск.
-        for module in sorted(set(p.original.values()) | {p.module}):
+        for module in sorted(set(owners(m, edition).values())):
             with assemble(m, edition, *bundle(module, p.deps)) as clean:
                 if module == p.module:
                     for reading in p.readings:
@@ -151,6 +151,20 @@ def apply(m, proposal, edition):
 
 # Дальше только условия и вывод опыта. Сам поиск не знает кодов общей части.
 HOTEL_NEEDS = (Reading(FULL_NAME, "Строки"),)
+
+CLASSIFIERS, COUNTRIES, RESIDENCE = "Классификаторы", "Страны", "Страна проживания"
+EXTENDED = "Р1а"
+
+
+def add_countries(m):
+    """Вариант исходной поставки. Страны уже поставляются другим разработчиком."""
+    with m.change():
+        m.register(CLASSIFIERS, MODULES)
+        m.category(COUNTRIES)
+        m.prop(RESIDENCE, RESIDENCE, COUNTRIES)
+        m.assign(PEOPLE, RESIDENCE)
+        save_edition(m, EXTENDED, V1, {COUNTRIES: CLASSIFIERS, RESIDENCE: FOOD},
+                     "Разработчик А", "2026-03-15 10:00")
 
 
 def report(deps):
@@ -179,6 +193,15 @@ def main():
         report(deps)
         for name in (PERSONS, FOOD, LODGING):
             print("Для установки", name, "—", ", ".join(bundle(name, deps)))
+
+    with cafe() as m:
+        add_countries(m)
+        requested = (*HOTEL_NEEDS, Reading(RESIDENCE, COUNTRIES))
+        p = propose(m, EXTENDED, PEOPLE, PERSONS, requested)
+        apply(m, p, V2)
+        print("Если нужно узнать также страну проживания")
+        report(p.deps)
+        print("Для установки «Питания» —", ", ".join(bundle(FOOD, p.deps)))
 
 
 if __name__ == "__main__":
