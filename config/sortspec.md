@@ -20,13 +20,30 @@ sorting-spec: |-
   /folders Часть V. Интерфейсы
   /folders Часть VI. Клиент и серверы
   /folders Часть VII. Модульные решения
+  /folders Часть VIII. Несколько баз данных
   /folders Послесловие
   /folders Приложения
   /folders
     < a-z
 
+  target-folder: content/ru/Категории и свойства/Приложения
+  /:files
+    < a-z by-metadata: order
+  /folders Часть I. Основные понятия
+  /folders Часть II. Значения свойств
+  /folders Часть III. Описания данных
+  /folders Часть IV. Механизм вычислений
+  /folders Часть V. Интерфейсы
+  /folders Часть VI. Клиент и серверы
+  /folders Часть VII. Модульные решения
+  /folders Часть VIII. Несколько баз данных
+  /folders Послесловие
+  /folders
+    < a-z
+
   target-folder: content/ru/...
   target-folder: content/ru/Категории и свойства/...
+  target-folder: content/ru/Категории и свойства/Приложения/...
   /:files
     < a-z by-metadata: order
   /folders
