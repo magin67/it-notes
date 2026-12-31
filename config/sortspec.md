@@ -21,6 +21,7 @@ sorting-spec: |-
   /folders Часть VI. Клиент и серверы
   /folders Часть VII. Модульные решения
   /folders Часть VIII. Несколько баз данных
+  /folders Часть IX. Полномочия
   /folders Послесловие
   /folders Приложения
   /folders
