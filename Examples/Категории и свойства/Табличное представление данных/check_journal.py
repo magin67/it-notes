@@ -1,6 +1,6 @@
-"""Опыт 1. Одна ведомость, журнал документов и расшифровка расхода в одном срезе.
+"""Часть XI, № 91. Одна ведомость, журнал документов и расшифровка расхода в одном срезе.
 
-python -B "Examples/Табличное представление данных/check_journal.py"
+python -B "Examples/Категории и свойства/Табличное представление данных/check_journal.py"
 """
 
 from collections import Counter
@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-MKS = Path(__file__).resolve().parents[1] / "Категории и свойства"
+MKS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(MKS))
 
 from stock_report import PACK, STORE

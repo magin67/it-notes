@@ -1,6 +1,6 @@
-"""Опыт 4. Порядок получения итогов задан у каждого ресурса ведомости.
+"""Часть XI, № 94. Порядок получения итогов задан у каждого ресурса ведомости.
 
-python -B "Examples/Табличное представление данных/check_total_order.py"
+python -B "Examples/Категории и свойства/Табличное представление данных/check_total_order.py"
 """
 
 from collections import defaultdict
@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import sys
 
-MKS = Path(__file__).resolve().parents[1] / "Категории и свойства"
+MKS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(MKS))
 
 from self_description import require

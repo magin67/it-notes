@@ -1,6 +1,6 @@
-"""Опыт 2. Два представления одного ответа и две расшифровки одинаковых ведомостей.
+"""Часть XI, № 92. Два представления одного ответа и две расшифровки одинаковых ведомостей.
 
-python -B "Examples/Табличное представление данных/check_query.py"
+python -B "Examples/Категории и свойства/Табличное представление данных/check_query.py"
 """
 
 import json
@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-MKS = Path(__file__).resolve().parents[1] / "Категории и свойства"
+MKS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(MKS))
 
 from stock_report import PACK, STORE

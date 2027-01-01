@@ -1,13 +1,13 @@
-"""Опыт 3. Три переменные ведомости и одно свойство «Остаток товара».
+"""Часть XI, № 93. Три переменные ведомости и одно свойство «Остаток товара».
 
-python -B "Examples/Табличное представление данных/check_variables.py"
+python -B "Examples/Категории и свойства/Табличное представление данных/check_variables.py"
 """
 
 import json
 from pathlib import Path
 import sys
 
-MKS = Path(__file__).resolve().parents[1] / "Категории и свойства"
+MKS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(MKS))
 
 from property_calls import plan
