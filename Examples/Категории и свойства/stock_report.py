@@ -143,7 +143,8 @@ def post(m, step, pack, qty):
     m.db.execute("INSERT INTO Движения VALUES (?,?,?)", (step, number, qty))
 
 
-def example():
+def example(*, opening=True):
+    """В части X первый приход проводим вместе с документом в файловой базе."""
     m = stock.settings()
     try:
         pr.add_projections(m)
@@ -152,8 +153,9 @@ def example():
         calculations(m, shapes)
         stock.prepare(m)
         report_settings(m)
-        with m.change():
-            post(m, 0, BAG, 1)
+        if opening:
+            with m.change():
+                post(m, 0, BAG, 1)
         return m, shapes
     except Exception:
         m.db.close()
