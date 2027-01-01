@@ -5,9 +5,16 @@ python -B "Examples/Табличное представление данных/c
 
 import json
 
-from check_total_order import (FIXED, FREE, STORE, aggregate, calculate, catalog,
-                               check_keys, create_formation, describe, equal, fold,
-                               keys, require, source, steps, template, variable)
+from check_total_order import FIXED, FREE, check_keys, describe, fold, steps
+from self_description import require
+from stock_report import STORE
+from turnover_data import catalog, source
+from turnover_forms import create_formation
+from turnover_model import keys, variable
+from turnover_query import calculate
+from turnover_text import aggregate
+from warehouse import equal
+from warehouse_store import template
 
 
 ITEM, MONTH, STORE_KEY = map(variable, ("Товар", "Месяц", "Склад"))
@@ -26,7 +33,8 @@ def read_quarter():
                  for field in (BY_ITEM, ANY)}
         scope = {"Формирование": ref, "Склад": STORE, "Товары": sorted(items),
                  "Регистрация": db.sequence(), "Шаги": plans}
-        return scope, result.rows
+        return scope, [{k: r[k] for k in (STORE_KEY, ITEM, MONTH, BY_ITEM, ANY)}
+                       for r in result.rows]
 
 
 def number(month):
@@ -75,11 +83,42 @@ def answers(saved):
     return result[BY_ITEM], result[ANY]
 
 
+def check_limits(scope, prefix, march):
+    # Пробный месяц с запасом только одного вида позволяет восстановить его минимум.
+    saved = save(scope, prefix)
+    quantity = answers(saved)[0]
+    for item in scope["Товары"]:
+        probe = []
+        for product in scope["Товары"]:
+            value = quantity if item == product else 0
+            probe.append({STORE_KEY: scope["Склад"], MONTH: MAR, ITEM: product,
+                          BY_ITEM: value, ANY: value})
+        equal(answers(join(saved, save(scope, probe)))[0], saved["Итоги"][BY_ITEM][item])
+
+    # Перенесём январские остатки в февраль и наоборот, сначала только у Т2.
+    def swap(items):
+        other_month = {JAN: FEB, FEB: JAN}
+        return [{**r, MONTH: other_month[r[MONTH]]} if r[ITEM] in items else r for r in prefix]
+
+    changed = save(scope, swap(["Т2"]))
+    equal(changed["Итоги"][BY_ITEM], saved["Итоги"][BY_ITEM])
+    equal(answers(changed), (260, 260))
+
+    # Если поменять месяцы у обоих товаров, все три сохранённых числа совпадут.
+    swapped = swap(["Т1", "Т2"])
+    equal(save(scope, swapped), saved)
+    for rows, expected in ((prefix, 270), (swapped, 250)):
+        feb = save(scope, [r for r in rows if r[MONTH] == FEB])
+        equal(answers(join(feb, march)), (expected, 280))
+
+
 def experiment():
     scope, rows = read_quarter()
-    # База склада закрыта. Изображаем вторую ведомость, изменив только четыре остатка.
+    # Складская база закрыта. Вариант Б получаем на копии данных за январь и февраль.
     prefix = [r for r in rows if r[MONTH] in (JAN, FEB)]
-    march = save(scope, [r for r in rows if r[MONTH] == MAR])
+    march_rows = [r for r in rows if r[MONTH] == MAR]
+    march = save(scope, march_rows)
+    check_limits(scope, prefix, march)
     other = []
     for row in prefix:
         value = row[BY_ITEM] + (10 if row[ITEM] == "Т1" else -10)
@@ -87,16 +126,26 @@ def experiment():
     for group in (prefix, other):
         equal(fold(group, ANY, scope["Шаги"][ANY])[0], {JAN: 280, FEB: 280})
 
-    # Сверяем с прямым расчётом по всем шести записям для любого разбиения квартала.
-    parts = [save(scope, [r for r in rows if r[MONTH] == m]) for m in (JAN, FEB, MAR)]
-    whole = save(scope, rows)
+    # Любой из шести периодов в пределах квартала можно собрать из целых месяцев.
+    months = (JAN, FEB, MAR)
+    parts = [save(scope, [r for r in rows if r[MONTH] == m]) for m in months]
+    for start, part in enumerate(parts):
+        for end in range(start, len(months)):
+            if end > start:
+                part = join(part, parts[end])
+            selected = [r for r in rows if months[start] <= r[MONTH] <= months[end]]
+            direct = tuple(fold(selected, f, scope["Шаги"][f])[1] for f in (BY_ITEM, ANY))
+            equal(answers(part), direct)
     jan, feb, mar = parts
-    equal(join(join(jan, feb), mar), whole)
-    equal(join(jan, join(feb, mar)), whole)
-    equal(answers(whole), tuple(fold(rows, f, scope["Шаги"][f])[1] for f in (BY_ITEM, ANY)))
+    equal(join(jan, join(feb, mar)), save(scope, rows))
 
+    encoded = json.dumps([save(scope, prefix), save(scope, other), march], ensure_ascii=False)
+    first, second, last = json.loads(encoded)
+    for part, initial in ((first, prefix), (second, other)):
+        direct = tuple(fold(initial + march_rows, f, scope["Шаги"][f])[1] for f in (BY_ITEM, ANY))
+        equal(answers(join(part, last)), direct)
     # За пределы этой функции передаём только итоги с условиями и границами.
-    return json.dumps([save(scope, prefix), save(scope, other), march], ensure_ascii=False)
+    return encoded
 
 
 def check():
@@ -114,6 +163,7 @@ def check():
         print(title, values[BY_ITEM]["Т1"], values[BY_ITEM]["Т2"], values[ANY], *answers(part), sep=" | ")
     equal(answers(join(first, march)), (250, 280))
     equal(answers(join(second, march)), (260, 280))
+    print("Без января после перестановки месяцев получаем 250 вместо 270.")
     print("\nПроверки пройдены.")
 
 
