@@ -6,7 +6,9 @@ import json
 from property_calls import VIA
 from self_description import require
 from stock_report import SOURCE, FLOUR
-from turnover_model import AS_OF, CONTEXT, DURING, SUM, FIRST, LAST, STATS, keys
+from turnover_data import journal_dimension
+from turnover_forms import GOODS_SOURCE, MONTH_SOURCE
+from turnover_model import AS_OF, CONTEXT, DURING, SUM, FIRST, LAST, STATS, prepare
 
 
 # В части X исправить можно только продажу. Обе записи относятся к расходу.
@@ -89,9 +91,9 @@ class Result:
     requests: int
 
 
-def calculate(m, db, report, sources, dimension, detail=None):
-    inputs, rows, folds = keys(m, report, sources)
-    item, month = inputs["Выбранные товары"], inputs["Месяцы периода"]
+def calculate(m, db, formation, detail=None):
+    report, inputs, rows, folds = prepare(m, formation)
+    item, month = inputs[GOODS_SOURCE], inputs[MONTH_SOURCE]
     output = resources(m, report, folds, item, month)
     visible = {r.field for r in output}
     explain = None
@@ -123,7 +125,7 @@ def calculate(m, db, report, sources, dimension, detail=None):
             if a == explain:
                 details.add(index)
 
-    sql = statement(dimension, indicators)
+    sql = statement(journal_dimension(db), indicators)
     args = dict(account=m.read(report, "Счёт ведомости"), flour=FLOUR,
                 requests=json.dumps(list(requests)), details=json.dumps(sorted(details)))
     answers, lines = {}, []

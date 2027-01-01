@@ -1,15 +1,18 @@
 """Проверки оборотной ведомости. Запуск из этой папки — python -B check_turnover.py."""
 
+from contextlib import ExitStack
 from fractions import Fraction
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from stock_report import STORE, PACK
 from turnover import DESCRIPTION, options, run
 from turnover_data import source, template, catalog
-from turnover_model import install
+from turnover_forms import create_formation, period_dates, values
+from turnover_model import install, keys
 from turnover_query import calculate
 from turnover_text import totals, table
 from warehouse import prepare, ARRIVE, SPLIT, SELL, FIX
@@ -25,16 +28,105 @@ def description():
 
 def report(spec=None, *, start=None, end=None, detail=None, known=None, flour=False):
     with template() as m, source(m, known=known, flour=flour) as db:
-        items, dimension, _, dates = catalog(db)
-        name, inputs = install(m, spec or description(), items, start or dates[0],
-                               end or dates[1], STORE)
-        result = calculate(m, db, name, inputs, dimension, detail)
+        items, _, dates = catalog(db)
+        name = install(m, spec or description(), items)
+        ref = create_formation(m, "Ф1", name, STORE, items.keys(), start or dates[0], end or dates[1])
+        result = calculate(m, db, ref, detail)
         return result, table(m, name, result)
 
 
 def total(r, item=None, month=None):
     return totals(r, [i for i, row in enumerate(r.rows)
                       if (not item or row[r.item] == item) and (not month or row[r.month] == month)])
+
+
+class Formations(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.m = stack.enter_context(template())
+        self.db = stack.enter_context(source(self.m))
+        items, _, dates = catalog(self.db)
+        self.report = install(self.m, description(), items)
+        create_formation(self.m, "Ф1", self.report, STORE, ["Т2", "Т1", "Т1"], *dates)
+
+    def test_keys_by_reference(self):
+        m = self.m
+        changes = m.db.total_changes
+        self.assertTrue(m.fits("Ф1", "Формирования отчётов"))
+        self.assertEqual(m.read("Ф1", "Отчёт"), self.report)
+        self.assertEqual(tuple(map(str, period_dates(m, "Ф1"))), ("2027-01-01", "2027-03-31"))
+        self.assertEqual(values(m, "Ф1", "Выбранный склад"), ["Основной"])
+        self.assertEqual(values(m, "Ф1", "Выбранные товары"), ["Т1", "Т2"])
+        self.assertEqual(values(m, "Ф1", "Месяцы периода"), ["2027-01", "2027-02", "2027-03"])
+        self.assertCountEqual(keys(m, "Ф1"), [
+            {"ОВ.Склад": STORE, "ОВ.Товар": item, "ОВ.Месяц": month}
+            for item in ("Т1", "Т2") for month in ("2027-01", "2027-02", "2027-03")])
+        self.assertEqual(m.db.total_changes, changes)
+
+    def test_shared_months(self):
+        m = self.m
+        whole = keys(m, "Ф1")
+        create_formation(m, "Ф2", self.report, STORE, ["Т1"], "2027-01-06", "2027-02-01")
+        create_formation(m, "Ф3", self.report, STORE, ["Т2"], "2027-01-06", "2027-02-01")
+        self.assertEqual(m.read("Ф2", "Период"), m.read("Ф3", "Период"))
+        self.assertEqual(len(keys(m, "Ф2")), 2)
+        self.assertEqual(total(calculate(m, self.db, "Ф2")), (80, 20, 0, 100))
+        self.assertEqual(total(calculate(m, self.db, "Ф3")), (200, 40, 40, 200))
+        self.assertEqual(keys(m, "Ф1"), whole)
+        self.assertEqual(total(calculate(m, self.db, "Ф1")), (300, 70, 90, 280))
+
+    def test_read_selection_from_model_again(self):
+        m = self.m
+        create_formation(m, "Ф2", self.report, STORE, ["Т2"], "2027-02-01", "2027-02-28")
+        with m.change():
+            m.db.execute("DELETE FROM fact WHERE x='Ф1' AND p='Товар выбран' AND ctx='Т2'")
+        self.assertEqual(len(keys(m, "Ф1")), 3)
+        self.assertEqual(total(calculate(m, self.db, "Ф1")), (100, 30, 20, 110))
+        with m.change():
+            m.db.execute("UPDATE fact SET v=? WHERE x='Ф1' AND p='Период'", (m.read("Ф2", "Период"),))
+        self.assertEqual(keys(m, "Ф1"), [{"ОВ.Склад": STORE, "ОВ.Товар": "Т1", "ОВ.Месяц": "2027-02"}])
+        self.assertEqual(total(calculate(m, self.db, "Ф1")), (80, 20, 0, 100))
+        self.assertEqual(total(calculate(m, self.db, "Ф2")), (200, 0, 20, 180))
+
+    def test_invalid_formation(self):
+        with self.assertRaisesRegex(ValueError, "Неизвестное формирование"):
+            keys(self.m, self.report)
+        with self.assertRaisesRegex(ValueError, "Недопустимый товар"):
+            create_formation(self.m, "Ф2", self.report, STORE, ["Т1", "Т3"], "2027-04-01", "2027-04-30")
+        self.assertFalse(self.m.fits("Ф2", "Формирования отчётов"))
+        self.assertFalse(self.m.fits("2027-04", "Месяцы ведомости"))
+        with self.m.change():
+            self.m.db.execute("DELETE FROM fact WHERE x='Ф1' AND p='Выбранный склад'")
+        with self.assertRaisesRegex(ValueError, "Выбранный склад"):
+            keys(self.m, "Ф1")
+
+    def test_variable_names_come_from_the_model(self):
+        spec = description()
+        spec["Источники"]["Место"] = spec["Источники"].pop("Склад")
+        for _, _, context in spec["Обращения"].values():
+            if "Склад" in context:
+                context["Склад"] = "Место"
+        with template() as m:
+            items, _, dates = catalog(self.db)
+            name = install(m, spec, items)
+            create_formation(m, "Ф1", name, STORE, ["Т1"], *dates)
+            self.assertEqual(keys(m, "Ф1")[0],
+                             {"ОВ.Место": STORE, "ОВ.Товар": "Т1", "ОВ.Месяц": "2027-01"})
+            self.assertEqual(total(calculate(m, self.db, "Ф1")), (100, 30, 20, 110))
+
+    def test_saved_model_without_json_or_journal(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "Формирования.sqlite"
+            first = cli("--keys", "--save-model", str(path), "--formation", "Опыт")
+            self.assertIn("ключей расчёта 6", first)
+            before = path.read_bytes()
+            with patch("turnover.settings", side_effect=AssertionError), \
+                    patch("turnover.source", side_effect=AssertionError):
+                self.assertEqual(cli("--keys-from", str(path), "--formation", "Опыт"), first)
+                with self.assertRaisesRegex(ValueError, "Неизвестное формирование"):
+                    cli("--keys-from", str(path), "--formation", "Ф1")
+            self.assertEqual(before, path.read_bytes())
 
 
 class Turnover(unittest.TestCase):
@@ -54,9 +146,10 @@ class Turnover(unittest.TestCase):
     def test_direct_journal(self):
         # Независимая проверка по знаку допустима в опыте без исправлений.
         with template() as m, source(m) as db:
-            items, dim, _, dates = catalog(db)
-            name, inputs = install(m, description(), items, *dates, STORE)
-            r = calculate(m, db, name, inputs, dim)
+            items, _, dates = catalog(db)
+            name = install(m, description(), items)
+            ref = create_formation(m, "Ф1", name, STORE, items.keys(), *dates)
+            r = calculate(m, db, ref)
             for item in (*items, None):
                 expected = db.rows("""
                     SELECT sum(CASE WHEN д.Дата<'2027-01-01' THEN ж.Штук ELSE 0 END),

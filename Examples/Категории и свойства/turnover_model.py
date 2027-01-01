@@ -6,19 +6,17 @@
 Порядок полей одного уровня задаёт массив «Развороты», вложенность — порядок уровней.
 """
 
-from calendar import monthrange
-from datetime import date, timedelta
+from datetime import timedelta
 from itertools import product
 
 from projections import record
 from property_calls import bind, plan, Plan
 from self_description import require
 from stock_report import SOURCE
-from turnover_data import calendar_day
+from turnover_forms import (FORMS, ITEMS, MONTHS, STORE_SOURCE, GOODS_SOURCE, MONTH_SOURCE,
+                            describe_forms, period_dates, values)
 
 
-ITEMS, MONTHS = "Предметы учёта", "Месяцы ведомости"
-INPUTS = {"Выбранные товары": ITEMS, "Месяцы периода": MONTHS, "Выбранный склад": "Склады"}
 AS_OF, DURING = "Движения по дату", "Движения за период"
 SUM, FIRST, LAST = "Сумма", "На начало периода", "На конец периода"
 STATS = ("Минимум", "Максимум", "Среднее")
@@ -59,8 +57,7 @@ def metadata(m):
         m.prop(prop, prop, result)
         m.assign(owner, prop, *ctx)
     m.assign("Свойства", SOURCE)
-    for name, kind in INPUTS.items():
-        m.prop(name, name, kind)
+    describe_forms(m)
     for name, (owner, kind) in SCALARS.items():
         m.prop(name, name, kind)
         m.assign(owner, name)
@@ -72,25 +69,6 @@ def metadata(m):
         record(m, category, prefix, {"Склад": "Склады", **dict.fromkeys(fields, "Даты")})
         m.prop(name, name, "Строки движений")
         m.assign(ITEMS, name, category)
-
-
-def periods(m, start, end):
-    """Пользователь задаёт оба дня включительно. Храним срезы на вечер за (a,b]."""
-    day, last = date.fromisoformat(start), date.fromisoformat(end)
-    require(date.min < day <= last, "Неверные границы периода")
-    while True:
-        month = day.isoformat()[:7]
-        stop = min(last, day.replace(day=monthrange(day.year, day.month)[1]))
-        m.register(month, MONTHS)
-        m.put(month, "Год месяца", day.year)
-        m.put(month, "Квартал месяца", (day.month - 1) // 3 + 1)
-        for prop, bound in (("Начальная граница", day - timedelta(days=1)), ("Конечная граница", stop)):
-            calendar_day(m, bound.isoformat())
-            m.put(month, prop, bound.isoformat())
-        yield month
-        if stop == last:
-            break
-        day = stop + timedelta(days=1)
 
 
 def variable(name):
@@ -110,9 +88,10 @@ def calculations(m, spec, report):
 
     category = spec["Категория расчёта"]
     inputs, calls = spec["Источники"], spec["Обращения"]
-    require(sorted(inputs.values()) == sorted(INPUTS) and not inputs.keys() & calls.keys(),
+    require(len(inputs) == 3 and set(inputs.values()) == {STORE_SOURCE, GOODS_SOURCE, MONTH_SOURCE}
+            and not inputs.keys() & calls.keys(),
             "Нужны три разных источника ключа расчёта")
-    fields = {name: INPUTS[source] for name, source in inputs.items()}
+    fields = {name: m.attr(source, "С.Тип") for name, source in inputs.items()}
     for name, (prop, owner, ctx) in calls.items():
         require(prop in SCALARS or prop in spec["Свёртки"], f"Неизвестное свойство «{prop}»")
         fields[name] = m.attr(prop, "С.Тип")
@@ -133,7 +112,7 @@ def presentation(m, spec, report):
     output = spec["Вывод"]
     require(output and len(set(output)) == len(output) and set(output) <= spec["Ресурсы"].keys(),
             "Проверьте состав выводимых ресурсов")
-    dimensions = {n for n, s in spec["Источники"].items() if s != "Выбранный склад"}
+    dimensions = {n for n, s in spec["Источники"].items() if m.fits(s, "Проекции")}
     for name, opts in spec["Ресурсы"].items():
         require(name in spec["Обращения"] and spec["Обращения"][name][0] in spec["Свёртки"],
                 f"Нет свёртки у ресурса {name}")
@@ -169,7 +148,8 @@ def presentation(m, spec, report):
             parent = node
 
 
-def install(m, spec, items, start, end, store):
+def install(m, spec, items):
+    """Один раз загружаем описание отчёта и доступный каталог, без параметров запуска."""
     report = spec["Отчёт"]
     with m.change():
         metadata(m)
@@ -184,24 +164,46 @@ def install(m, spec, items, start, end, store):
                 m.register(item, ITEMS)
             require(group, f"Не задана категория для {item}")
             m.put(item, "Товарная категория", group)
-        months = tuple(periods(m, start, end))
-    return report, {"Выбранные товары": tuple(items), "Месяцы периода": months,
-                    "Выбранный склад": (store,)}
+    return report
 
 
-def keys(m, report, sources):
-    """План № 24 разделяем на подготовку ключей и запрос свёрток к журналу."""
+def _resolve(m, formation):
+    require(m.fits(formation, FORMS), f"Неизвестное формирование «{formation}»")
+    report = m.read(formation, "Отчёт")
+    require(report, f"Не задан отчёт формирования «{formation}»")
     calc = plan(m, m.read(report, "Категория расчёта"))
-    inputs = {m.read(a, "Источник значений"): a for a in calc.inputs}
+    inputs = {}
+    for a in calc.inputs:
+        prop = m.read(a, "Источник значений")
+        require(prop and prop not in inputs and m.attr(prop, "С.Тип") == calc.types[a],
+                f"Неверный источник значений для {a}")
+        inputs[prop] = a
+    fields = tuple(inputs.values())
+    domains = [values(m, formation, prop) for prop in inputs]
+    rows = [dict(zip(fields, combination)) for combination in product(*domains)]
+    return report, calc, inputs, rows
+
+
+def keys(m, formation):
+    """Полные ключи расчёта по одной ссылке. Не читаем журнал и описание JSON."""
+    _, _, _, rows = _resolve(m, formation)
+    return rows
+
+
+def prepare(m, formation):
+    """План № 24 разделяем на подготовку ключей и запрос свёрток к журналу."""
+    report, calc, inputs, rows = _resolve(m, formation)
     scalars, folds = {}, {}
     for a, call in calc.calls.items():
         if m.read(call.prop, SOURCE):
             folds[a] = call
         else:
             scalars[a] = call
-    prepare = Plan(calc.types, calc.inputs, scalars)
+    scalar_plan = Plan(calc.types, calc.inputs, scalars)
     methods = {p: (lambda x, ctx, p=p: m.read(x, p)) for p in SCALARS}
-    domains = [dict.fromkeys(sources[s]) for s in inputs]
-    rows = [prepare.run(m, dict(zip(inputs.values(), values)), methods)
-            for values in product(*domains)]
-    return inputs, rows, folds
+    # Дни отчёта включены, движение попадает между вечерними срезами (a,b].
+    start, end = period_dates(m, formation)
+    left, right = (start - timedelta(days=1)).isoformat(), end.isoformat()
+    methods["Начальная граница"] = lambda x, ctx: max(left, m.read(x, "Начальная граница"))
+    methods["Конечная граница"] = lambda x, ctx: min(right, m.read(x, "Конечная граница"))
+    return report, inputs, [scalar_plan.run(m, row, methods) for row in rows], folds

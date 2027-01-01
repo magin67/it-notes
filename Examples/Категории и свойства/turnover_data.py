@@ -95,12 +95,16 @@ def source(model, path=None, *, flour=False, known=None):
             yield reader
 
 
+def journal_dimension(db):
+    return "Товар" if db.fits(PIECES, "Категории") else "Фасовка"
+
+
 def catalog(db):
     """Берём допустимые значения независимо от наличия движений в выбранном срезе."""
-    if db.fits(PIECES, "Категории"):
+    if journal_dimension(db) == "Товар":
         items = {item: db.read(item, GROUP) for item, in db.rows(
             "SELECT x FROM member WHERE c=? ORDER BY x", PIECES)}
-        return items, "Товар", "шт.", ("2027-01-01", "2027-03-31")
+        return items, "шт.", ("2027-01-01", "2027-03-31")
     items = {pack: FLOUR for pack, in db.rows(
         "SELECT Фасовка FROM Фасовки WHERE Товар=? ORDER BY Фасовка", FLOUR)}
-    return items, "Фасовка", "упаковок", (DATES[1], DATES[2])
+    return items, "упаковок", (DATES[1], DATES[2])
