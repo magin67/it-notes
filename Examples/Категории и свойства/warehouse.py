@@ -1,23 +1,30 @@
 """Часть X. Семь проверок первой версии складской системы.
 
 python -B warehouse.py
+python -B warehouse.py --compare
 python -B warehouse.py --save <новый файл>
 python -B warehouse.py --view <файл> --as-of 3
+python -B warehouse.py --view <файл> --document Д3
 """
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from itertools import combinations_with_replacement, product
 from multiprocessing import get_context
 import os
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Barrier
 
+import order_filters as filters
 import stock_report as report
-from stock_report import BAG, PACK, DATES
-from warehouse_store import (Command, Movement, Warehouse, create, snapshot, template,
-                             RECEIPT, REPACK, SALE, CORRECTION)
+import warehouse_report as sql
+from property_calls import PART, ROLE
+from stock_report import BAG, PACK, DATES, FIRST, LAST, MOVES, REPORT
+from warehouse_store import (Command, Movement, Warehouse, add_pack, create, snapshot,
+                             template, RECEIPT, REPACK, SALE, CORRECTION, OPENED)
 
 
 DAY20, DAY21, DAY22, DAY23 = DATES
@@ -25,7 +32,7 @@ ARRIVE = Command("КП", RECEIPT, DAY20, BAG, 1, "Кладовщик", "Пост
 SPLIT = Command("КФ", REPACK, DAY21, PACK, 25, "Кладовщик", "Задание Ф1")
 SELL = Command("К1", SALE, DAY22, PACK, 25, "Продавец 1", "Заказ З1")
 FIX = Command("К4", CORRECTION, DAY22, PACK, 24, "Продавец 1", "Акт А1", "Д3")
-LAST = Command("К5", SALE, DAY23, PACK, 1, "Продавец 1", "Заказ З2")
+SELL_ONE = Command("К5", SALE, DAY23, PACK, 1, "Продавец 1", "Заказ З2")
 CRASH = 73
 
 
@@ -103,9 +110,15 @@ def run_child(path, interrupted):
     equal(worker.exitcode, CRASH if interrupted else 0)
 
 
+def statement(m, start=DAY20, end=DAY22):
+    result = sql.build(m).run(m, start, end)
+    equal(result, report.report(m, start, end))
+    return result
+
+
 def trace(path):
     with snapshot(path) as m:
-        columns, rows = report.report(m)
+        columns, rows = statement(m)
         equal(columns, ("Фасовка", "Начальный остаток", "Конечный остаток", "Число движений"))
         equal(rows, [(BAG, 1, 0, 1), (PACK, 0, 0, 2)])
         pack = rows[1][0]
@@ -117,13 +130,14 @@ def trace(path):
         equal(sale.command, SELL)
         equal(sale.lines, [details[1]])
         equal(m.details(rows[0][0]), repack.lines[:1])
-        print(f"1. Две строки за 21–22 июня. Пачки: +25 по {repack.ref}, −25 по {sale.ref}.")
+        print(f"1. Две строки за 21–22 июня. По {repack.ref} поступило 25 пачек, "
+              f"по {sale.ref} продано 25.")
         print(f"   Накладная {sale.ref}, {sale.command.code}, {sale.command.author}, {sale.command.basis}.")
 
 
 def empty_day(path):
     with snapshot(path) as m:
-        equal(report.report(m, DAY22, DAY23)[1], [])
+        equal(statement(m, DAY22, DAY23)[1], [])
         equal(m.details(PACK, DAY22, DAY23), [])
         equal(report.balance_on(m, DAY23, pack=PACK), 0)
         print("2. Ведомость за 23 июня пуста. Прямой запрос дал 0 пачек.")
@@ -143,7 +157,7 @@ def retry(path):
 
 def shortage(path):
     with connect(path) as m:
-        message = refused(m, LAST, "Недостаточно товара")
+        message = refused(m, SELL_ONE, "Недостаточно товара")
         equal(report.balance_on(m, DAY23, pack=PACK), 0)
         print("4. Другая продажа отклонена.", message)
 
@@ -173,8 +187,8 @@ def corrected(path):
         equal(m.post(SELL), "Д3")
         refused(m, FIX._replace(code="К9"), "неисправленная продажа")
     with snapshot(path, then) as old, snapshot(path) as now:
-        equal(report.report(old, DAY22, DAY23)[1], [])
-        equal(report.report(now, DAY22, DAY23)[1], [(PACK, 1, 1, 0)])
+        equal(statement(old, DAY22, DAY23)[1], [])
+        equal(statement(now, DAY22, DAY23)[1], [(PACK, 1, 1, 0)])
         equal(report.balance_on(old, DAY23, pack=PACK), 0)
         equal(report.balance_on(now, DAY23, pack=PACK), 1)
         equal(now.document("Д3"), old.document("Д3"))
@@ -183,15 +197,19 @@ def corrected(path):
         equal([r.delta for r in old.details(PACK)], [25, -25])
         equal([r.delta for r in now.details(PACK)], [25, -25, 25, -24])
         equal(now.details(PACK, DAY22, DAY23), [])
-        print("6. За 23 июня до исправления строк нет. После Д4 у пачек 1 → 1, движений 0.")
+        print("6. За 23 июня до исправления строк нет. После Д4 в начале и конце дня по пачке, движений 0.")
 
 
 def competing_sales(path):
-    commands = [LAST, LAST._replace(code="К6", author="Продавец 2", basis="Заказ З3")]
+    commands = [SELL_ONE, SELL_ONE._replace(code="К6", author="Продавец 2", basis="Заказ З3")]
     start = Barrier(2, timeout=10)
 
     def sell(command):
         with connect(path) as m:
+            # Оба продавца успели увидеть пачку. При записи проверяем остаток заново.
+            with m.db:
+                m.db.execute("BEGIN")
+                equal(report.balance_on(m, DAY23, pack=PACK), 1)
             start.wait()
             try:
                 return m.post(command)
@@ -209,12 +227,13 @@ def competing_sales(path):
         equal(m.sequence(), 5)
         equal(m.rows("SELECT count(*) FROM Движения"), [(7,)])
         equal(m.rows("SELECT count(*) FROM Позиции"), [(2,)])
+        equal(m.fits("Д6", "Документы"), False)
         equal(m.details(PACK, DAY22, DAY23), [Movement("Д5", 1, PACK, -1)])
         equal(report.balance_on(m, DAY23, pack=PACK), 0)
         equal(m.rows("PRAGMA foreign_key_check"), [])
         m.validate()
-        print(f"7. {commands[winner].code} получила Д5, {commands[1-winner].code} отклонена. "
-              "Продана одна пачка, осталось 0.")
+        print(f"7. {commands[winner].code} получила Д5, {commands[1 - winner].code} отклонена "
+              "из-за нехватки. Продана одна пачка, осталось 0.")
 
 
 def boundaries(model, path):
@@ -226,12 +245,68 @@ def boundaries(model, path):
         # Дополнительный приход 23-го скрывает будущую нехватку при проверке
         # только конечного остатка. 21-го пачек хватает, дефицит возникнет 22-го.
         equal(m.post(ARRIVE._replace(code="К7", day=DAY23, pack=PACK)), "Д4")
-        refused(m, LAST._replace(day=DAY21), DAY22)
+        refused(m, SELL_ONE._replace(day=DAY21), DAY22)
         equal(report.balance_on(m, DAY23, pack=PACK), 1)
         print("Проверены масса, отказ при первом расходе и нехватка на следующую дату.")
 
 
-def check(save=None):
+def compare_reports(path):
+    """Пять пачек по 5 кг. Меняем только настройки одной учебной ведомости."""
+    periods = list(combinations_with_replacement(DATES, 2))
+    dates = [("Р.Начало", "Р.Конец"), ("Р.Конец", "Р.Конец"), ("Р.Начало", "Р.Начало")]
+    selections = [(i, field, filters.GREATER, 0) for i, field in enumerate((FIRST, LAST, MOVES), 1)]
+    columns = [(), (FIRST, LAST), (FIRST, LAST, MOVES), ("Р.Изменение",)]
+    raw = shown = 0
+    for source, binding in product((report.PACKS, OPENED), dates):
+        with connect(path) as m, m.change():
+            m.db.execute("UPDATE fact SET v=? WHERE x=? AND p=?", (source, REPORT, report.SOURCE))
+            for field, arg in zip((FIRST, LAST), binding):
+                m.db.execute("""UPDATE fact SET x=? WHERE ctx=? AND p IN (?,?)
+                                AND x IN ('Р.Начало','Р.Конец')""", (arg, field, ROLE, PART))
+            before = sql.build(m, before_filter=True)
+            equal(before.sql.count("sum("), len(set(binding)))
+        for seq in (1, 2, 3):
+            with snapshot(path, seq) as m:
+                for a, b in periods:
+                    rows = report.calculate(m, a, b, source=source)
+                    expected = [(r["Р.Фасовка"], *(r[f] for f in sql.FIELDS)) for r in rows]
+                    equal(before.run(m, a, b)[1], expected)
+                    raw += 1
+        for conditions, visible in product(([], selections[:2], selections), columns):
+            with connect(path) as m:
+                with m.db:
+                    m.db.execute("DELETE FROM fact WHERE p=? AND ctx=?", (report.DISPLAY, REPORT))
+                    for field in visible:
+                        m.put(field, report.DISPLAY, "Колонка", REPORT)
+                filters.replace(m, REPORT, conditions)
+                m.db.execute("BEGIN")
+                query = sql.build(m)
+                if not conditions and not visible:
+                    equal("JOIN" in query.sql, False)
+            for seq in (1, 2, 3):
+                with snapshot(path, seq) as m:
+                    for a, b in periods:
+                        equal(query.run(m, a, b), report.report(m, a, b))
+                        shown += 1
+    equal((raw, shown), (180, 2160))
+    print(f"Сверка с SQL. Совпали {raw} расчётов до отбора и {shown} ведомостей.")
+
+
+def five_kg(model, path, compare):
+    pack = "Пачка 5 кг"
+    add_pack(model, pack, 5000)
+    prepare(model, path, ARRIVE, SPLIT._replace(pack=pack, quantity=5),
+            SELL._replace(pack=pack, quantity=5))
+    with snapshot(path) as m:
+        equal(statement(m)[1], [(BAG, 1, 0, 1), (pack, 0, 0, 2)])
+        equal([r.delta for r in m.details(pack)], [5, -5])
+        equal(report.balance_on(m, DAY21, pack=pack), 5)
+    print("Новая фасовка из описания. Получили и продали пять пачек по 5 кг.")
+    if compare:
+        compare_reports(path)
+
+
+def check(save=None, compare=False):
     with TemporaryDirectory() as directory, template() as model:
         def initial(n, *commands):
             return prepare(model, Path(directory) / f"склад-{n}.sqlite", *commands)
@@ -245,19 +320,38 @@ def check(save=None):
         corrected(path)
         competing_sales(initial(7, ARRIVE, SPLIT, SELL, FIX))
         boundaries(model, Path(directory) / "границы.sqlite")
+        five_kg(model, Path(directory) / "пять.sqlite", compare)
         if save:
             with connect(path) as m:
                 create(m, save)
-            print("Сохранена база после исправления:", save)
+            print("База после исправления сохранена в", save)
     print("Пройдены все 7 проверок.")
 
 
-def show(path, known):
+def show_document(m, ref):
+    doc = m.document(ref)
+    c = doc.command
+    title = "Расходная накладная" if c.operation == SALE else c.operation
+    print(f"{title} {ref} от {c.day}. {c.pack}, количество {c.quantity}.")
+    print(f"Команда {c.code}. Автор — {c.author}. Основание — {c.basis}.")
+    print(f"Регистрация № {doc.sequence} в {doc.registered}.")
+    for line in doc.lines:
+        print(f"  {ref}.{line.line}  {line.pack}  {line.delta:+d}")
+    if c.corrects:
+        print("Исправляет документ", c.corrects)
+    for (correction,) in m.rows("SELECT Ссылка FROM Документы WHERE Исправляет=?", ref):
+        print("Исправление оформлено документом", correction)
+
+
+def show(path, known, document):
     with snapshot(path, known) as m:
-        print(f"Учтены регистрации по № {m.sequence()}. Склад {report.STORE}, {report.FLOUR}.")
+        print(f"Учтены регистрации по № {m.sequence()}. Склад «{report.STORE}», товар «{report.FLOUR}».")
+        if document:
+            show_document(m, document)
+            return
         for label, a, b in [("21–22 июня", DAY20, DAY22), ("23 июня", DAY22, DAY23)]:
             print(label)
-            columns, rows = report.report(m, a, b)
+            columns, rows = statement(m, a, b)
             print(*columns, sep=" | ")
             if not rows:
                 print("Нет строк")
@@ -276,13 +370,20 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--save", type=Path, help="сохранить опыт 6 в новый файл SQLite")
     mode.add_argument("--view", type=Path, help="открыть ведомости и основания движений")
+    parser.add_argument("--document", help="открыть документ по ссылке из расшифровки, например Д3")
+    parser.add_argument("--compare", action="store_true", help="дополнительно сверить варианты ведомости с SQL")
     parser.add_argument("--as-of", type=int, help="учесть документы по номер регистрации включительно")
     args = parser.parse_args()
-    if args.as_of is not None and not args.view:
-        parser.error("--as-of применяется только вместе с --view")
+    if (args.as_of is not None or args.document) and not args.view:
+        parser.error("--as-of и --document применяются вместе с --view")
+    if args.compare and args.view:
+        parser.error("--compare применяется к отдельной базе проверок")
     if args.view:
-        show(args.view, args.as_of)
+        try:
+            show(args.view, args.as_of, args.document)
+        except (ValueError, sqlite3.Error) as error:
+            parser.error(str(error))
     elif args.save and args.save.exists():
         parser.error("Для --save укажите новый файл")
     else:
-        check(args.save)
+        check(args.save, args.compare)

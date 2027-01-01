@@ -13,7 +13,7 @@ from stock_report import BAG, PACK, FLOUR, STORE, DATES
 
 
 MASS = "Масса в граммах"
-OPENED = "Открытые фасовки"
+OPENED = "Фасовки с движениями"
 RECEIPT, REPACK, SALE, CORRECTION = "Приход", "Фасовка", "Продажа", "Исправление"
 
 
@@ -72,9 +72,10 @@ def template():
             m.put(BAG, MASS, 25000)
             m.put(PACK, MASS, 1000)
             m.put(report.MOVES, report.DISPLAY, "Колонка", report.REPORT)
-            projections.record(m, OPENED, "ОФ.", {"Товар": "Номенклатура", "Фасовка": "Фасовки"})
-            m.put(OPENED, "Таблица", "ОткрытыеФасовки", "У1")
-            projections.projection(m, "Фасовки с движениями", OPENED, "ОФ.Товар", "ОФ.Фасовка")
+            source = "Открытые фасовки"
+            projections.record(m, source, "ОФ.", {"Товар": "Номенклатура", "Фасовка": "Фасовки"})
+            m.put(source, "Таблица", "ОткрытыеФасовки", "У1")
+            projections.projection(m, OPENED, source, "ОФ.Товар", "ОФ.Фасовка")
         yield m
 
 
@@ -87,8 +88,8 @@ def create(model, path):
 
 
 class Warehouse(Model):
-    def __init__(self, path):
-        uri = Path(path).resolve().as_uri() + "?mode=rw"
+    def __init__(self, path, *, readonly=False):
+        uri = Path(path).resolve().as_uri() + ("?mode=ro" if readonly else "?mode=rw")
         self.db = sqlite3.connect(uri, uri=True, timeout=10)
         self.db.execute("PRAGMA foreign_keys = ON")
 
@@ -129,7 +130,9 @@ class Warehouse(Model):
             return [(c.pack, c.quantity)]
         if c.operation == REPACK:
             # В одной фасовке расходуется ровно один исходный мешок.
-            require(c.pack != BAG and self.read(BAG, MASS) == c.quantity * self.read(c.pack, MASS),
+            grams = self.read(c.pack, MASS)
+            require(grams and grams > 0, "Не задана масса новой фасовки")
+            require(c.pack != BAG and self.read(BAG, MASS) == c.quantity * grams,
                     "При фасовке изменилась масса муки")
             return [(BAG, -1), (c.pack, c.quantity)]
         require(c.operation == SALE, "Неизвестная операция")
@@ -138,7 +141,7 @@ class Warehouse(Model):
     def _position(self, pack, step):
         key = (units.ACCOUNT, STORE, FLOUR, None, pack, None)
         existing = self.rows(units.EXACT, *key)
-        number = units.position(self, FLOUR, pack=pack, warehouse=STORE)
+        number = existing[0][0] if existing else units.position(self, FLOUR, pack=pack, warehouse=STORE)
         ref = f"П{number}"
         require(bool(existing) == self.fits(ref, "Позиции"), "Не согласованы позиция и ссылка")
         if not existing:
@@ -162,7 +165,7 @@ class Warehouse(Model):
         """, number)
         if violation:
             day, doc, balance = violation[0]
-            raise ValueError(f"Недостаточно товара «{pack}». После {doc} за {day} было бы {balance}")
+            raise ValueError(f"Недостаточно товара «{pack}». После {doc} за {day} было бы {balance}.")
 
     def post(self, c: Command):
         """Проверка повтора предшествует повторной оценке запаса."""
@@ -203,7 +206,7 @@ def snapshot(path, known=None):
     Временные представления видны лишь этому читателю. В № 24 запросы
     к Движениям остаются прежними. Сами описания считаем постоянными.
     """
-    m = Warehouse(path)
+    m = Warehouse(path, readonly=True)
     with closing(m.db):
         m.db.execute("BEGIN")
         last = m.sequence()
