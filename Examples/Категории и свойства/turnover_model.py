@@ -1,4 +1,10 @@
-"""Загрузка описания оборотной ведомости в МКС. Исполнители читают только модель."""
+"""Загрузка описания оборотной ведомости в МКС. Исполнители читают только модель.
+
+В «Свёртках» указаны источник, показатель строки и операция (№ 27).
+В «Обращениях» — свойство, владелец и пары «компонент контекста → переменная» (№ 24).
+В «Ресурсах» переменным ключа назначаются способы получения итога.
+Порядок полей одного уровня задаёт массив «Развороты», вложенность — порядок уровней.
+"""
 
 from calendar import monthrange
 from datetime import date, timedelta
@@ -73,7 +79,7 @@ def periods(m, start, end):
     day, last = date.fromisoformat(start), date.fromisoformat(end)
     require(date.min < day <= last, "Неверные границы периода")
     while True:
-        month = day.strftime("%Y-%m")
+        month = day.isoformat()[:7]
         stop = min(last, day.replace(day=monthrange(day.year, day.month)[1]))
         m.register(month, MONTHS)
         m.put(month, "Год месяца", day.year)
@@ -139,6 +145,8 @@ def presentation(m, spec, report):
         if name in output:
             m.put(a, "Порядок вывода", output.index(name) + 1, report)
 
+    dimensions = set(spec["Источники"]) | {
+        name for name, (prop, _, _) in spec["Обращения"].items() if prop in SCALARS}
     used = set()
     for axis in AXES:
         root = report + "." + axis
@@ -154,9 +162,8 @@ def presentation(m, spec, report):
             m.put(node, "Свёрнута", int(level.get("Свёрнута", False)))
             require(level["Развороты"], f"Нет разворотов в {node}")
             for number, name in enumerate(level["Развороты"], 1):
-                require(name not in used and name not in spec["Ресурсы"],
+                require(name not in used and name in dimensions,
                         f"Лишний разворот по переменной {name}")
-                require(m.fits(variable(name), "Атрибуты"), f"Нет переменной {name}")
                 used.add(name)
                 m.put(node, "Номер разворота", number, variable(name))
             parent = node
@@ -194,6 +201,7 @@ def keys(m, report, sources):
             scalars[a] = call
     prepare = Plan(calc.types, calc.inputs, scalars)
     methods = {p: (lambda x, ctx, p=p: m.read(x, p)) for p in SCALARS}
+    domains = [dict.fromkeys(sources[s]) for s in inputs]
     rows = [prepare.run(m, dict(zip(inputs.values(), values)), methods)
-            for values in product(*(sources[s] for s in inputs))]
+            for values in product(*domains)]
     return inputs, rows, folds

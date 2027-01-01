@@ -99,6 +99,8 @@ def calculate(m, db, report, sources, dimension, detail=None):
         explain = next((a for a in folds if m.attr(a, "А.Имя") == detail), None)
         require(explain and m.read(folds[explain].prop, SOURCE) == DURING,
                 "Расшифровать можно показатель за период")
+        require(all(m.read(explain, "Операция получения итога", key) == SUM for key in (item, month)),
+                "Расшифровка по движениям предусмотрена для суммарных оборотов и числа движений")
 
     indicators, requests, uses, details = {}, {}, [], set()
     for a, call in folds.items():
