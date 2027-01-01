@@ -1,4 +1,4 @@
-"""Часть X. Сборка двух независимых поставок для опыта из № 18.
+"""Сборка двух независимых поставок склада для заведующих пунктами выдачи.
 
 python -B warehouse_supplies.py
 python -B warehouse_supplies.py --out <новая папка вне хранилища>
@@ -10,7 +10,7 @@ from shutil import copyfile
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from _supply_paths import EXAMPLES, MKS, WAREHOUSE
+from _supply_paths import MKS, WAREHOUSE
 from check_warehouse_supplies import check
 from self_description import require
 from warehouse_modules import install
@@ -19,8 +19,6 @@ from warehouse_store import create
 
 
 SOURCE = Path(__file__).resolve().parent / "Поставки склада"
-TASK = (EXAMPLES.parent / "research" / "IV. Разработка и развитие прикладных систем" /
-        "Проверка модели" / "Часть X. Задание заведующим пунктами выдачи.md")
 PROGRAMS = (
     "_warehouse_paths.py", "warehouse_orders.py", "warehouse_modules.py", "warehouse.py", "warehouse.sql",
     "warehouse_report.py", "warehouse_store.py", "self_description.py", "storage.py",
@@ -43,8 +41,8 @@ def assemble(folder, variant):
     modules.mkdir()
     for name in PROGRAMS:
         copyfile(source_file(name), folder / name)
-    copyfile(TASK, folder / "Задание.md")
-    copyfile(SOURCE / "README.md", folder / "README.md")
+    for name in ("README.md", "Задание.md"):
+        copyfile(SOURCE / name, folder / name)
     packets = sorted((SOURCE / variant).glob("*.json"))
     require(packets, f"Нет выпусков для поставки {variant}")
     empty(folder / BASE)
