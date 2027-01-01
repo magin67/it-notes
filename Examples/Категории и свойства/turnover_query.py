@@ -91,10 +91,43 @@ class Result:
     requests: int
 
 
-def calculate(m, db, formation, detail=None):
+@dataclass
+class Batch:
+    """Привязки переменных к разным обращениям в пределах одного формирования."""
+    account: str
+    rows: list
+    resources: list
+    item: str
+    month: str
+    indicators: dict
+    requests: tuple
+    uses: list
+    details: set
+
+    def read(self, db, *, explain=None):
+        """Если передан отбор, читаем только выбранные обращения вместе с их вкладами."""
+        indexes = list(range(len(self.requests))) if explain is None else sorted(set(explain))
+        require(all(0 <= i < len(self.requests) for i in indexes), "Чужой номер обращения")
+        trace = sorted(self.details) if explain is None else list(range(len(indexes)))
+        sql = statement(journal_dimension(db), self.indicators)
+        args = dict(account=self.account, flour=FLOUR,
+                    requests=json.dumps([self.requests[i] for i in indexes]),
+                    details=json.dumps(trace))
+        # История полная, источник допустимых товаров проверен до обращения к журналу.
+        answers, lines = dict.fromkeys(indexes, 0), []
+        for i, quantity, data in db.db.execute(sql, args):
+            answers[indexes[i]] = quantity
+            lines.extend(json.loads(data))
+        return answers, sorted(lines), sql
+
+
+def prepare_batch(m, formation, detail=None, *, fields=None):
     report, inputs, rows, folds = prepare(m, formation)
     item, month = inputs[GOODS_SOURCE], inputs[MONTH_SOURCE]
     output = resources(m, report, folds, item, month)
+    if fields is not None:
+        output = [r for r in output if r.field in fields]
+        require(output and {r.field for r in output} == set(fields), "Проверьте выбор ресурсов")
     visible = {r.field for r in output}
     explain = None
     if detail:
@@ -114,25 +147,24 @@ def calculate(m, db, formation, detail=None):
         number = indicators.setdefault(indicator, len(indicators))
         prefix = CONTEXT[source][1]
         ctx = {k.removeprefix(prefix): v for k, v in call.context.items()}
-        for row in rows:
+        for i, row in enumerate(rows):
             left = "" if source == AS_OF else row[ctx["Начало"]]
             right = row[ctx["Дата" if source == AS_OF else "Конец"]]
             require(left <= right, "Проверьте привязки границ периода")
             key = (row[call.owner], row[ctx["Склад"]], left, right, number)
             # Два соседних месяца запрашивают один остаток на общей границе.
             index = requests.setdefault(key, len(requests))
-            uses.append((row, a, index))
+            uses.append((i, a, index))
             if a == explain:
                 details.add(index)
 
-    sql = statement(journal_dimension(db), indicators)
-    args = dict(account=m.read(report, "Счёт ведомости"), flour=FLOUR,
-                requests=json.dumps(list(requests)), details=json.dumps(sorted(details)))
-    answers, lines = {}, []
-    for index, quantity, trace in db.db.execute(sql, args):
-        answers[index] = quantity
-        lines.extend(json.loads(trace))
-    # История полная, источник допустимых товаров проверен до обращения к журналу.
-    for row, a, index in uses:
-        row[a] = answers.get(index, 0)
-    return Result(rows, output, item, month, sorted(lines), sql, len(requests))
+    return Batch(m.read(report, "Счёт ведомости"), rows, output, item, month, indicators,
+                 tuple(requests), uses, details)
+
+
+def calculate(m, db, formation, detail=None):
+    batch = prepare_batch(m, formation, detail)
+    answers, lines, sql = batch.read(db)
+    for i, a, index in batch.uses:
+        batch.rows[i][a] = answers[index]
+    return Result(batch.rows, batch.resources, batch.item, batch.month, lines, sql, len(answers))
