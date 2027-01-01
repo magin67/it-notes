@@ -13,7 +13,7 @@ import sqlite3
 from self_description import require
 from storage import members
 from warehouse_store import Warehouse, create, template
-from warehouse_modules import (MODULE, ORIGIN, PROMISE, SUPPLIER, TARGET, add, execute,
+from warehouse_modules import (COMMANDS, MODULE, ORIGIN, PROMISE, SUPPLIER, TARGET, add, execute,
                                install, releases, setup, write)
 
 
@@ -54,7 +54,7 @@ def sample(m):
     """Местные данные не входят в текст выпусков."""
     with m.change():
         m.db.execute("BEGIN IMMEDIATE")
-        require(m.fits(REDIRECT, "Прикладные команды"), "Сначала установите описание пунктов выдачи")
+        require(m.fits(REDIRECT, COMMANDS), "Сначала установите описание пунктов выдачи")
         require(not members(m, ORDERS) and not members(m, PEOPLE) and not members(m, POINTS),
                 "Для примера нужна установка без заказов, покупателей и пунктов")
         for code, title in (("П1", "Вокзал"), ("П2", "Площадь")):
@@ -102,9 +102,10 @@ def main():
     actions.add_argument("--redirect", nargs=2, metavar=("ЗАКАЗ", "ПУНКТ"), help="перенаправить заказ")
     args = parser.parse_args()
     path = args.db or HOME / BASE
-    changes = args.redirect or args.install or args.sample
-    if changes and (not args.db or any(original.exists() and path.exists() and path.samefile(original)
-                                       for original in (HOME / BASE, HOME / BEFORE))):
+    changes = bool(args.redirect or args.install or args.sample)
+    originals = (HOME / BASE, HOME / BEFORE)
+    protected = path.exists() and any(p.exists() and path.samefile(p) for p in originals)
+    if changes and (not args.db or protected):
         parser.error("Для изменений сначала создайте --copy и укажите рабочий файл через --db")
     try:
         if args.empty:
