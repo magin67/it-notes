@@ -3,6 +3,7 @@
 python -B "Examples/Категории и свойства/Табличное представление данных/check_table_views.py"
 """
 
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,14 +14,14 @@ from check_total_order import OP, STEP
 from projections import record
 from property_calls import VIA
 from self_description import require
-from stock_report import PACK, SOURCE, STORE
+from stock_report import BAG, PACK, SOURCE, STORE
 from turnover_data import catalog
 from turnover_forms import FORMS, create_formation
 from turnover_model import AXES, DURING, ITEMS, MONTHS, SUM, install, variable
 from turnover_query import prepare_batch
 from turnover_text import axis
 from warehouse import ARRIVE, DAY21, DAY22, FIX, SELL, SPLIT, connect, equal, prepare
-from warehouse_store import snapshot, template
+from warehouse_store import Warehouse, create, snapshot, template
 
 
 JOURNAL, LINES = "Журнал документов", "Расшифровка по движениям"
@@ -156,8 +157,11 @@ def selected_keys(m, ref, fields):
 
 def linked_rows(m, db, ref, restrict):
     """Сначала восстановим исходные обращения. Заголовки и движения читаем на их срезе."""
-    parent = m.read(ref, PARENT)
-    base = parent or ref
+    base, seen = ref, set()
+    while parent := m.read(base, PARENT):
+        require(parent not in seen, "Цикл переходов")
+        seen.add(parent)
+        base = parent
     require(db.sequence() == m.read(base, SEQ), "Границы регистрации различаются")
     field = m.read(base, ATTR)
     require(m.read(m.read(field, VIA), SOURCE) == DURING, "Нужны движения за период")
@@ -168,7 +172,7 @@ def linked_rows(m, db, ref, restrict):
     indexes = {j for i, _, j in batch.uses
                if (batch.rows[i][batch.item], batch.rows[i][batch.month]) in keys}
     require(indexes and len(indexes) == len(keys), "Изменился состав ключей")
-    movements = selected_keys(m, ref, NEXT_KEY) if parent else None
+    movements = selected_keys(m, ref, NEXT_KEY) if ref != base else None
     _, lines, _ = batch.read(db, explain=indexes)
     amounts = {(doc, line): amount for _, _, doc, line, _, amount in lines}
     require(len(amounts) == len(lines), "Одно движение попало в несколько обращений")
@@ -304,7 +308,34 @@ def check_sale(corrected_quantity):
         equal(open_view(select(m, "В5", whole[0]), MOVES), [])
 
 
+def check_reopen():
+    """После закрытия соединения восстанавливаем две расшифровки одной переменной."""
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "склад.sqlite"
+        saved = Path(folder) / "выборы.sqlite"
+        with template() as m:
+            prepare(m, path, ARRIVE, SPLIT, SELL)
+            with snapshot(path) as db:
+                items, _, _ = catalog(db)
+            report = describe_views(m, items)
+            f = create_formation(m, "Ф2", report, STORE, [BAG, PACK], DAY21, DAY22)
+            table = present(m, path, f)
+            for pack, ref in ((BAG, "С1"), (PACK, "С2")):
+                cell, = [c for c in table if c.field == EXPENSE and c.keys[0][0] == pack]
+                select(m, ref, cell)
+            create(m, saved)
+        del table, cell
+        with connect(path) as db:
+            db.post(FIX)
+        restored = Warehouse(saved, readonly=True)
+        with closing(restored.db):
+            for ref, key, qty in (("С1", ("Д2", 1), 1), ("С2", ("Д3", 1), 25)):
+                item, = present(restored, path, ref, MOVES)
+                equal((item.registration, item.keys, item.value), (3, (key,), qty))
+
+
 if __name__ == "__main__":
     check_sale(24)
     check_sale(25)
-    print("Обе проверки пройдены.")
+    check_reopen()
+    print("Все три проверки пройдены.")
