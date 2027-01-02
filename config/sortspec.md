@@ -59,6 +59,7 @@ sorting-spec: |-
     < a-z
 
   target-folder: content/*
+  target-folder: research/Общие
   /:files
     < a-z by-metadata: order
   /folders
