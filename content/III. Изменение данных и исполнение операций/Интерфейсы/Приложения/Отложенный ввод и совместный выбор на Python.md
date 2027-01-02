@@ -3,13 +3,13 @@ title: Отложенный ввод и совместный выбор на Pyt
 description: Как отличить незаполненный вход от ошибки, отобрать договоры и найти пары договоров и складов, когда ни одну ссылку нельзя заменить отдельно.
 date: 2026-12-28
 updated: 2027-01-02
-revision: 2
+revision: 3
 order: 3
 ---
 
 В Н1 оператор выбрал «Клуб» и ещё не указал договор. В Н2 он сменил организацию, и прежние договор и склад перестали подходить одновременно. В каком случае уже можно показать список и из каких данных его построить?
 
-Каждый раздел — отдельная программа на Python 3.10 или новее. Внешние модули и файлы не нужны. Запускайте блоки по отдельности с включёнными проверками `assert`. Если ответы совпали с ожидаемыми, программы завершатся без вывода.
+Каждому разделу соответствует функция в одном файле. Запустите программу из корня библиотеки с включёнными проверками `assert`. Если ответы совпали с ожидаемыми, программа завершится без вывода.
 
 В [заметке о продолжении правки](../Как%20продолжить%20правку%20после%20выбора%20договора.md) разобрано, как сохранить ожидание и проверить ответ после паузы. Здесь проверим только подготовку входов и подбор значений. Открытие формы, ожидание и запись документа в программы не входят.
 
@@ -17,35 +17,14 @@ order: 3
 
 В [опыте с отложенным получением аргумента](../Отложенное%20получение%20аргумента%20обращения%20к%20свойству.md) документ уже известен. Один из двух остальных аргументов должна передать вызывающая программа, второй разрешено спросить у оператора. Функция `prepare` возвращает имя недостающего входа. Результат `None` означает, что переданы все значения.
 
+В [`deferred_input.py`](../../../../examples/III.%20Изменение%20данных%20и%20исполнение%20операций/Интерфейсы/deferred_input.py) начните с функции `missing_fields`. Команда из корня библиотеки выполняет все опыты этого файла.
+
+~~~powershell
+python -B "examples/III. Изменение данных и исполнение операций/Интерфейсы/deferred_input.py"
+~~~
+
 ~~~python
-def prepare(sources, values):
-    pending = []
-    for arg, source in sources.items():
-        if arg in values:
-            continue
-        if source != "Выбор":
-            raise ValueError(f"Не передан аргумент «{arg}»")
-        pending.append(arg)
-    if len(pending) > 1:
-        raise ValueError("В опыте предусмотрен один вопрос")
-    return pending[0] if pending else None
-
-sources = {"Договор": "Выбор", "Покупатель": "Ввод"}
-values = {"Покупатель": "Клуб"}
-assert prepare(sources, values) == "Договор"
-values["Договор"] = "Д3"
-assert prepare(sources, values) is None
-
-reverse = {"Договор": "Ввод", "Покупатель": "Выбор"}
 assert prepare(reverse, {"Договор": "Д3"}) == "Покупатель"
-
-for order in (sources, dict(reversed(sources.items()))):
-    try:
-        prepare(order, {})
-    except ValueError as error:
-        assert "Покупатель" in str(error)
-    else:
-        raise AssertionError("Пропущено отсутствие покупателя")
 ~~~
 
 При покупателе «Клуб» ждём договор. При договоре Д3 и обратной настройке ждём покупателя. Если не передано вообще ничего, отсутствие обязательного покупателя обнаружится при любом порядке обхода входов.
@@ -56,34 +35,7 @@ for order in (sources, dict(reversed(sources.items()))):
 
 В [примере с выбором способа получения значения](../Как%20выбрать%20способ%20получения%20значения%20аргумента.md) у договора указаны контрагент, организация и валюта. В `direct` проверим все условия сразу. В `owned` отберём только договоры покупателя, затем в `allowed` оставим ссылки, совместимые с организацией, валютой и складом.
 
-~~~python
-from itertools import product
-
-contracts = {
-    "Д1": ("Школа", "Мебель", "RUB"),
-    "Д2": ("Клуб", "Мебель", "RUB"),
-    "Д3": ("Клуб", "Мебель", "RUB"),
-    "Д4": ("Клуб", "Мебель", "EUR"),
-    "Д5": ("Клуб", "Фабрика", "RUB"),
-}
-stores = {"Основной": "Мебель", "Запасной": "Фабрика"}
-buyers = ("Школа", "Клуб", "Секция")
-firms = ("Мебель", "Фабрика")
-currencies = ("RUB", "EUR")
-count = 0
-for mask in range(1 << len(contracts)):
-    pool = {d for i, d in enumerate(contracts) if mask & (1 << i)}
-    for buyer, firm, cur, store in product(buyers, firms, currencies, stores):
-        direct = {d for d in pool if stores[store] == firm
-                  and contracts[d] == (buyer, firm, cur)}
-        owned = {d for d in pool if contracts[d][0] == buyer}
-        allowed = {d for d in owned if contracts[d][1:] == (firm, cur)}
-        if stores[store] != firm:
-            allowed.clear()
-        assert direct == allowed
-        count += 1
-assert count == 768
-~~~
+Этот опыт выполняет функция `filter_contracts` в [`deferred_input.py`](../../../../examples/III.%20Изменение%20данных%20и%20исполнение%20операций/Интерфейсы/deferred_input.py).
 
 Пять договоров дают 32 подмножества, включая пустое. На каждое берём трёх покупателей, две организации, две валюты и два склада. Всего $32 \cdot 3 \cdot 2 \cdot 2 \cdot 2 = 768$ сравнений.
 
@@ -93,32 +45,9 @@ assert count == 768
 
 В [примере с подбором договора и склада](../Как%20подобрать%20договор%20и%20склад%20при%20смене%20организации.md) покупатель «Клуб» и валюта RUB остаются прежними. Организация уже изменилась с «Мебели» на «Фабрику». Множество `free` перечисляет поля, которые можно заменить. Если поле в него не входит, оставляем записанное в Н2 значение.
 
+Этот опыт выполняет функция `find_pair` в [`deferred_input.py`](../../../../examples/III.%20Изменение%20данных%20и%20исполнение%20операций/Интерфейсы/deferred_input.py).
+
 ~~~python
-from itertools import product
-
-contracts = {
-    "Д2": ("Клуб", "Мебель", "RUB"),
-    "Д3": ("Клуб", "Мебель", "RUB"),
-    "Д4": ("Клуб", "Мебель", "EUR"),
-    "Д5": ("Клуб", "Фабрика", "RUB"),
-}
-stores = {
-    "Основной": "Мебель",
-    "Запасной": "Фабрика",
-    "Отгрузочный": "Фабрика",
-}
-
-def pairs(free):
-    ds = contracts if "Договор" in free else ["Д2"]
-    ws = stores if "Склад" in free else ["Основной"]
-    return {(d, w) for d, w in product(ds, ws)
-            if contracts[d] == ("Клуб", "Фабрика", "RUB")
-            and stores[w] == "Фабрика"}
-
-assert not pairs({"Склад"})
-assert not pairs({"Договор"})
-allowed = pairs({"Договор", "Склад"})
-assert allowed == {("Д5", "Запасной"), ("Д5", "Отгрузочный")}
 assert {d for d, w in allowed} == {"Д5"}
 assert {w for d, w in allowed} == {"Запасной", "Отгрузочный"}
 ~~~
@@ -129,40 +58,7 @@ assert {w for d, w in allowed} == {"Запасной", "Отгрузочный"}
 
 В [опыте со взаимным выбором договора и склада](../Взаимный%20выбор%20договора%20и%20склада.md) добавили Д6 и ограничили отгрузку по каждому договору. В функции `options` аргумент `col` указывает, что получить. Ноль означает договоры, единица — склады. Аргумент `other` задаёт выбор в соседнем поле.
 
-~~~python
-from itertools import product
-
-contracts = ("Д5", "Д6")
-stores = ("Запасной", "Отгрузочный")
-universe = list(product(contracts, stores))
-
-def options(pairs, col, other=None):
-    return {p[col] for p in pairs if other is None or p[1 - col] == other}
-
-initial = {("Д5", "Запасной"), ("Д6", "Отгрузочный")}
-extended = initial | {("Д5", "Отгрузочный")}
-for col in (0, 1):
-    assert options(initial, col) == options(extended, col)
-assert options(initial, 1, "Д5") == {"Запасной"}
-assert options(extended, 1, "Д5") == set(stores)
-assert options(extended, 0, "Отгрузочный") == set(contracts)
-assert ("Д6", "Запасной") not in extended
-
-count = 0
-for mask in range(1 << len(universe)):
-    pairs = {pair for i, pair in enumerate(universe) if mask & (1 << i)}
-    for s in (None, *stores):
-        expected = {d for d in contracts for w in stores
-                    if (d, w) in pairs and s in (None, w)}
-        assert options(pairs, 0, s) == expected
-        count += 1
-    for c in (None, *contracts):
-        expected = {w for w in stores for d in contracts
-                    if (d, w) in pairs and c in (None, d)}
-        assert options(pairs, 1, c) == expected
-        count += 1
-assert count == 96
-~~~
+Этот опыт выполняет функция `all_pairs` в [`deferred_input.py`](../../../../examples/III.%20Изменение%20данных%20и%20исполнение%20операций/Интерфейсы/deferred_input.py).
 
 Четыре возможные пары дают 16 наборов разрешений. В каждом проверяем три списка договоров и три списка складов. Из 96 сравнений первые списки в каждом направлении относятся к состоянию до выбора, остальные — к состоянию после выбора одного реквизита.
 

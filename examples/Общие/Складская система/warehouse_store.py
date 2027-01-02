@@ -1,4 +1,4 @@
-"""Часть X. Один склад, мука, один файл SQLite. Запуск опытов — warehouse.py."""
+"""Один склад, мука, один файл SQLite. Запуск опытов — warehouse.py."""
 
 from contextlib import closing, contextmanager
 from pathlib import Path

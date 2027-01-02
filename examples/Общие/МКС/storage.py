@@ -284,7 +284,7 @@ def example(second=7):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Опыт 20. Две установки по одному описанию.")
+    parser = argparse.ArgumentParser(description="Две установки по одному описанию.")
     parser.add_argument("second", nargs="?", type=int, default=7, help="количество в З2")
     parser.add_argument("--sql", action="store_true", help="показать созданные таблицы и представление")
     args = parser.parse_args()

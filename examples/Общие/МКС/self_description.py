@@ -266,7 +266,7 @@ def show(m, name):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Опыт 19. Две ведомости по одним заказам.")
+    parser = argparse.ArgumentParser(description="Две ведомости по одним заказам.")
     parser.add_argument("second", nargs="?", type=int, default=7, help="количество в З2 (по умолчанию 7)")
     args = parser.parse_args()
     if args.second < 0:

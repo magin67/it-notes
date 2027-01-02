@@ -1,4 +1,4 @@
-"""Опыты второй части о категориях и свойствах. Учебные базы в памяти независимы."""
+"""Опыты серии «Значения свойств». Учебные базы в памяти независимы."""
 
 from datetime import date
 from queue import Empty, Queue
@@ -66,7 +66,7 @@ def notice(widget, text, error=False):
 class AddressTab:
     def __init__(self, book, bold):
         frame = ttk.Frame(book, padding=(14, 8))
-        book.add(frame, text="  9. Состав аналитики  ")
+        book.add(frame, text="  Состав аналитики  ")
         self.model = Delivery()
         self.addresses = self.model.labels("Адреса")
         self.owners = list(self.model.labels("Владельцы"))
@@ -164,7 +164,7 @@ class AddressTab:
 class PositionTab:
     def __init__(self, book, bold):
         frame = ttk.Frame(book, padding=(14, 8))
-        book.add(frame, text="  10. Счета и позиции  ")
+        book.add(frame, text="  Счета и позиции  ")
         self.model = Ledger()
         controls = bar(frame)
         ttk.Label(controls, text="На дату", style="Strong.TLabel").pack(side="left")
@@ -288,7 +288,7 @@ def rule_table(parent, cols, rows, bold):
 class UniverseTab:
     def __init__(self, book, bold):
         frame = ttk.Frame(book, padding=(14, 8))
-        book.add(frame, text="  11. Универсум  ")
+        book.add(frame, text="  Универсум  ")
         self.model = Universe()
         top = bar(frame)
         ttk.Label(top, text="На дату", style="Strong.TLabel").pack(side="left")
@@ -515,7 +515,7 @@ class UniverseTab:
 class ClassificationTab:
     def __init__(self, book, bold):
         frame = ttk.Frame(book, padding=(14, 8))
-        book.add(frame, text="  12. Классификация  ")
+        book.add(frame, text="  Классификация  ")
         top = bar(frame)
         ttk.Label(top, text="На дату", style="Strong.TLabel").pack(side="left")
         self.date = combo(top, list(map(display, DAYS)), 11, self.refresh)
@@ -638,7 +638,7 @@ class ClassificationTab:
 class TemporalTab:
     def __init__(self, book, bold):
         frame = ttk.Frame(book, padding=(14, 8))
-        book.add(frame, text="  13. Время  ")
+        book.add(frame, text="  Время  ")
         self.model = Temporal()
         controls = bar(frame)
         ttk.Label(controls, text="Гость").pack(side="left")
@@ -743,7 +743,7 @@ class TemporalTab:
 class TransferTab:
     def __init__(self, book, bold):
         frame = ttk.Frame(book, padding=(14, 8))
-        book.add(frame, text="  14. Перенос  ")
+        book.add(frame, text="  Перенос  ")
         self.model = Transfer()
         head = bar(frame)
         ttk.Label(head, text="Счёт 62   ·   К1   ·   Остаток на 30 июня — 110 000 руб.",
@@ -878,7 +878,7 @@ class TransferTab:
 class TotalsTab:
     def __init__(self, book, bold):
         frame = ttk.Frame(book, padding=(14, 8))
-        book.add(frame, text="  15. Итоги  ")
+        book.add(frame, text="  Итоги  ")
         self.model = debt()
         self.tree = debt(TREE)
         self.pulse_tree = debt(PULSE_TREE)
@@ -1067,7 +1067,7 @@ class AnalyticsWindow:
         top = tk.Frame(root, bg=page)
         top.pack(fill="x", padx=15, pady=10)
         ttk.Label(top, text="Аналитика и счета", style="Title.TLabel").pack(side="left")
-        tk.Label(top, text="Часть II     /     Изменения только в памяти", bg=page,
+        tk.Label(top, text="Значения свойств     /     Изменения только в памяти", bg=page,
                  font=text, fg=muted).pack(side="right")
         self.book = ttk.Notebook(root)
         self.book.pack(fill="both", expand=True, padx=14, pady=(0, 12))
@@ -1100,11 +1100,11 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description="Аналитика и счета")
     start = parser.add_mutually_exclusive_group()
-    start.add_argument("--universe", action="store_true", help="сразу открыть опыт 11")
-    start.add_argument("--classification", action="store_true", help="сразу открыть опыт 12")
-    start.add_argument("--temporal", action="store_true", help="сразу открыть опыт 13")
-    start.add_argument("--transfer", action="store_true", help="сразу открыть опыт 14")
-    start.add_argument("--totals", action="store_true", help="сразу открыть опыт 15")
+    start.add_argument("--universe", action="store_true", help="сразу открыть вкладку «Универсум»")
+    start.add_argument("--classification", action="store_true", help="сразу открыть вкладку «Классификация»")
+    start.add_argument("--temporal", action="store_true", help="сразу открыть вкладку «Время»")
+    start.add_argument("--transfer", action="store_true", help="сразу открыть вкладку «Перенос»")
+    start.add_argument("--totals", action="store_true", help="сразу открыть вкладку «Итоги»")
     start.add_argument("--queries", action="store_true", help="сразу открыть запросы к свойствам")
     options = parser.parse_args()
     root = tk.Tk()

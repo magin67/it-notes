@@ -3,13 +3,13 @@ title: Ведомость и расшифровка движений на SQLite
 description: Как сравнить SQL с построчным расчётом, найти движение по двум ключевым полям и отличить повтор команды от исправления продажи.
 date: 2026-12-28
 updated: 2027-01-02
-revision: 2
+revision: 3
 order: 2
 ---
 
 В [примере с запросом к ведомости](../От%20обращения%20к%20свойству%20к%20реляционному%20запросу.md) кладовщик ждал два движения пачек и увидел четыре. В [примере с движениями документов](../Движения%20как%20табличные%20части%20регистратора%20и%20позиции.md) у него пропало пять метров кабеля. В первом случае проследим за одной записью при соединении таблиц, во втором — за двумя записями с одинаковыми значениями при исключении повторов.
 
-Для каждой задачи откройте отдельный сеанс Python в папке `examples/II. Описание и вычисление свойств/Механизм вычислений`. Данные создаются в памяти. Команды PowerShell для готовых программ выполняйте из корня библиотеки.
+Данные создаются в памяти. Команды PowerShell выполняйте из корня библиотеки.
 
 ## Два остатка и число движений
 
@@ -69,36 +69,16 @@ ORDER BY Фасовка
 python "examples/II. Описание и вычисление свойств/Механизм вычислений/verify_stock_report.py"
 ~~~
 
-Если хотите изменить расчёт, откройте Python в папке `examples/II. Описание и вычисление свойств/Механизм вычислений`. Получим из файла исходный запрос и во второй выборке заменим заключительный `SELECT`.
+В функции `compare` из [`verify_stock_report.py`](../../../../examples/II.%20Описание%20и%20вычисление%20свойств/Механизм%20вычислений/verify_stock_report.py) для второй выборки заменяем заключительный `SELECT`. Проверяем и значения скрытых показателей, и число изменений в базе.
 
 ~~~python
-from verify_stock_report import sql
-from contextlib import closing
-from itertools import combinations_with_replacement
-from stock_report import (DATES, FIRST, FLOUR, LAST, MOVES, STORE,
-                          calculate, example, repack, report, sell)
-
-details = sql[:sql.rindex("SELECT")] + "SELECT * FROM Расчёт ORDER BY Фасовка"
-m, _ = example()
-with closing(m.db):
-    for change in (None, repack, sell):
-        if change:
-            change(m)
-        before = m.db.total_changes
-        for a, b in combinations_with_replacement(DATES, 2):
-            params = dict(счёт="Запасы", товар=FLOUR, склад=STORE,
-                          начало=m.attr(a, "Дт.Шаг"), конец=m.attr(b, "Дт.Шаг"))
-            result = m.db.execute(sql, params)
-            columns = tuple(col[0] for col in result.description)
-            assert (columns, result.fetchall()) == report(m, a, b)
-            expected = [(r["Р.Фасовка"], r[FIRST], r[LAST], r[MOVES])
-                        for r in calculate(m, a, b)]
-            assert m.db.execute(details, params).fetchall() == expected
-        assert m.db.total_changes == before
-    print("Все 30 ведомостей и показатели до отбора совпали.")
+assert (columns, result.fetchall()) == report(m, a, b)
+expected = [(r["Р.Фасовка"], r[FIRST], r[LAST], r[MOVES])
+            for r in calculate(m, a, b)]
+assert m.db.execute(details, params).fetchall() == expected
 ~~~
 
-Последняя проверка особенно пригодится до расфасовки. Сколько бы раз мы ни составляли ведомость, позиция для пачек от этого открыться не должна.
+В конце цикла `compare` сверяет счётчик `m.db.total_changes` до и после чтения. Эта проверка особенно пригодится до расфасовки. Сколько бы раз мы ни составляли ведомость, позиция для пачек от этого открыться не должна.
 
 ## Движения документа и движения позиции
 
@@ -111,81 +91,14 @@ python "examples/II. Описание и вычисление свойств/М�
 python "examples/II. Описание и вычисление свойств/Механизм вычислений/posting_cases.py"
 ~~~
 
-Воспользуемся готовыми программами для [построения таблиц](../../../../examples/Общие/МКС/storage.py) и [чтения проекций](../../../../examples/Общие/МКС/projections.py). Запустим Python из папки `examples/II. Описание и вычисление свойств/Механизм вычислений`. В функции `parts` сопоставим атрибуты источника компонентам контекста и значения. В этом примере имена у соответствующих атрибутов совпадают, отличаются только префиксы ссылок.
+Воспользуемся готовыми программами для [построения таблиц](../../../../examples/Общие/МКС/storage.py) и [чтения проекций](../../../../examples/Общие/МКС/projections.py). В [`movement_folds.py`](../../../../examples/II.%20Описание%20и%20вычисление%20свойств/Механизм%20вычислений/movement_folds.py) за построение журнала отвечает `prepare`, за сверку — `check_projections`. В функции `parts` сопоставим атрибуты источника компонентам контекста и значения. В этом примере имена у соответствующих атрибутов совпадают, отличаются только префиксы ссылок.
 
 ~~~python
-import _calculation_paths
-from self_description import Model
-from storage import add_storage, create_tables
-from projections import add_projections, record, projection, plan, project
-
-m = Model()
-add_storage(m)
-add_projections(m)
-by_reg = "Движения регистратора"
-by_pos = "Движения позиции"
-key = {"Регистратор": "Регистраторы", "Номер": "Целые"}
-amount = {"Дата": "Даты", "Штук": "Целые"}
-line = {"Позиция": "Позиции", **amount}
-days = ("2026-06-20", "2026-06-21", "2026-06-22")
-lengths = {"К5": 5, "К10": 10, "К20": 20, "К25": 25}
-
-def parts(prefix, fields):
-    return {"Д." + a: prefix + a for a in fields}
-
-with m.change():
-    m.register("У1", "Установки")
-    for c in ("Документы", "Загрузки", "Регистраторы", "Позиции", "Даты"):
-        m.category(c)
-    for doc in ("Д1", "Д2", "Д3", "Д5", "Д6"):
-        m.register(doc, "Документы")
-        m.include(doc, "Регистраторы")
-    m.register("З1", "Загрузки")
-    m.include("З1", "Регистраторы")
-    for p in ("П1", "П2", *lengths):
-        m.register(p, "Позиции")
-    for day in days:
-        m.register(day, "Даты")
-    record(m, "Движения", "Д.", {**key, **line}, keys=key)
-    record(m, "Ключ движения", "К.", key)
-    record(m, "Строка регистратора", "Р.", line)
-    record(m, "Строка позиции", "П.", amount)
-    m.put("Движения", "Таблица", "Движения", "У1")
-    projection(m, by_reg, "Движения", "Д.Регистратор",
-               parts("Р.", line), "Д.Номер")
-    projection(m, by_pos, "Движения", "Д.Позиция",
-               parts("П.", amount), parts("К.", key))
-    for prop in (by_reg, by_pos):
-        m.include(prop, "Однозначные проекции")
-        assert plan(m, prop).single
-
-tables = ("Регистраторы", "Позиции", "Даты", "Движения")
-create_tables(m, {c: c for c in tables})
-
-def post(reg, day, *rows):
-    for n, (pos, qty) in enumerate(rows, 1):
-        m.db.execute("""INSERT INTO Движения
-            (Регистратор, Номер, Дата, Позиция, Штук) VALUES (?,?,?,?,?)""",
-            (reg, n, day, pos, qty))
-
-with m.db:
-    post("Д1", days[0], ("П1", 1))
-    post("Д2", days[1], ("П1", -1), ("П2", 25))
-    post("Д3", days[2], ("П2", -25))
-    post("З1", days[0], ("К10", 3), ("К20", 1), ("К25", 2))
-    post("Д5", days[1], ("К10", -1), ("К5", 1), ("К5", 1))
-    post("Д6", days[2], ("К5", -1))
-
-assert len(project(m, by_reg, "З1")) == 3
-print(project(m, by_reg, "Д2"))
-print(project(m, by_pos, "П2"))
-print(project(m, by_pos, "К5", {"К.Регистратор": "Д5"}))
 meters = sum(length * row["П.Штук"] for pos, length in lengths.items()
              for _, row in project(m, by_pos, pos))
 short = m.rows("SELECT DISTINCT Дата, Позиция, Штук FROM Движения")
 after_distinct = sum(lengths[p] * qty for _, p, qty in short if p in lengths)
 print(meters, after_distinct)
-m.db.close()
 ~~~
 
 Сначала проверим, что у загрузки З1 есть три движения. В первых двух строках вывода получим табличные части Д2 и П2. Сравните их по ключам движений. Порядок строк при чтении проекции может отличаться от порядка по датам в ведомости кладовщика. В третьей строке вывода для К5 и Д5 должны остаться номера 2 и 3 с одинаковыми датами и количествами. Последняя строка — `95 90`.

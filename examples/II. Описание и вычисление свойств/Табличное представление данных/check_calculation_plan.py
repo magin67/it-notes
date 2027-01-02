@@ -1,4 +1,4 @@
-"""Часть XI, № 98. Два итога, общий план вычислений и исправление продажи.
+"""Два итога, общий план вычислений и исправление продажи.
 
 python -B "examples/II. Описание и вычисление свойств/Табличное представление данных/check_calculation_plan.py"
 """
@@ -111,7 +111,7 @@ class Plan:
 
 
 def inputs_changed(batch, impact):
-    """Вклад новой регистрации уже распределён по переменным способом из № 96."""
+    """Вклад новой регистрации уже распределён по переменным функцией changes из check_retroactive."""
     deltas = {}
     for i, field, index in batch.uses:
         row = batch.rows[i]
@@ -179,7 +179,7 @@ def check():
                   log.get(i, "—"), sep=" | ")
         print("Заявки", amounts(roots, initial), "→", amounts(roots, updated))
 
-        # Контроль полным запросом и независимой свёрткой № 94 на обеих границах.
+        # Контроль полным запросом и независимой свёрткой из check_total_order на обеих границах.
         for boundary, expected in ((known, initial), (seq, updated)):
             with snapshot(path, boundary) as db:
                 full = calculate(m, db, formation)

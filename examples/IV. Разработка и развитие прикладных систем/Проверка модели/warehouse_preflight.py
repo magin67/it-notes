@@ -1,4 +1,4 @@
-"""Часть X. Сопоставить обязательство и запрет без установки дополнения.
+"""Сопоставить обязательство и запрет без установки дополнения.
 
 python -B warehouse_preflight.py --static
 python -B warehouse_preflight.py --demo

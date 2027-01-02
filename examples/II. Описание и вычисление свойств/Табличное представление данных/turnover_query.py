@@ -12,7 +12,7 @@ from turnover_forms import GOODS_SOURCE, MONTH_SOURCE
 from turnover_model import AS_OF, CONTEXT, DURING, SUM, FIRST, LAST, STATS, prepare
 
 
-# В части X исправить можно только продажу. Обе записи относятся к расходу.
+# В первой версии склада исправить можно только продажу. Обе записи относятся к расходу.
 CONTRIBUTIONS = {
     "Изменение количества": "ж.Штук",
     "Вклад в приход": "CASE WHEN д.Операция <> 'Исправление' AND ж.Штук > 0 THEN ж.Штук ELSE 0 END",
